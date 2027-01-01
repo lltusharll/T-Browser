@@ -256,4 +256,29 @@ class Phase1SecurityHardeningRobolectricTest {
         assertEquals(64, decoded!!.width)
         decoded.recycle()
     }
+
+    @Test
+    fun `multiple simultaneous secret sessions have independent suffixes and do not cross-wipe`() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val dataRoot = context.dataDir ?: context.filesDir.parentFile!!
+
+        val suffix1 = SecretSessionCleaner.generateSessionSuffix("session_A_uuid")
+        val suffix2 = SecretSessionCleaner.generateSessionSuffix("session_B_uuid")
+
+        val dir1 = File(dataRoot, "app_webview_$suffix1").apply { mkdirs() }
+        File(dir1, "Cookies").writeText("cookie-A")
+
+        val dir2 = File(dataRoot, "app_webview_$suffix2").apply { mkdirs() }
+        File(dir2, "Cookies").writeText("cookie-B")
+
+        assertTrue(dir1.exists())
+        assertTrue(dir2.exists())
+
+        val cleaned = SecretSessionCleaner.cleanupAbandonedSecretDirectories(context, keepSuffixes = setOf(suffix1))
+        assertTrue(cleaned >= 1)
+        assertTrue("Session A directory must be preserved", dir1.exists())
+        assertFalse("Session B directory must be cleaned up", dir2.exists())
+
+        dir1.deleteRecursively()
+    }
 }

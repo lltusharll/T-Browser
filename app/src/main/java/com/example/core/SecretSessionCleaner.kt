@@ -2,40 +2,20 @@ package com.example.core
 
 import android.app.ActivityManager
 import android.content.Context
-import android.os.Process
 import java.io.File
+import java.util.UUID
 
 /**
- * Manages unique per-process WebView data suffixes and abandoned-directory cleanup
+ * Manages unique per-session WebView data suffixes and abandoned-directory cleanup
  * for zero-persistence Secret sessions (:sandbox_secret), without ever touching regular
  * sandbox slots (:sandbox_slot_0..9) or :sandbox_overflow.
  */
 object SecretSessionCleaner {
     private const val SECRET_SUFFIX_PREFIX = "sandbox_secret"
 
-    @Volatile
-    private var activeProcessSuffix: String? = null
-
     fun generateSessionSuffix(
-        timestampMs: Long = System.currentTimeMillis(),
-        pid: Int = Process.myPid()
-    ): String = "${SECRET_SUFFIX_PREFIX}_${timestampMs}_${pid}"
-
-    /**
-     * Initializes a unique Secret WebView data suffix once per :sandbox_secret OS process
-     * and sweeps any abandoned Secret directories from prior crashed/terminated sessions
-     * before Chromium initializes.
-     */
-    fun getOrInitProcessSecretSuffix(context: Context): String {
-        activeProcessSuffix?.let { return it }
-        synchronized(this) {
-            activeProcessSuffix?.let { return it }
-            val fresh = generateSessionSuffix()
-            cleanupAbandonedSecretDirectories(context, keepSuffix = fresh)
-            activeProcessSuffix = fresh
-            return fresh
-        }
-    }
+        sessionId: String = UUID.randomUUID().toString()
+    ): String = "${SECRET_SUFFIX_PREFIX}_$sessionId"
 
     /**
      * Strictly matches only Secret WebView data/cache directories.
@@ -67,20 +47,28 @@ object SecretSessionCleaner {
      */
     fun sweepIfSecretProcessDead(context: Context): Int {
         if (isSecretProcessRunning(context)) return 0
-        return cleanupAbandonedSecretDirectories(context, keepSuffix = null)
+        return cleanupAbandonedSecretDirectories(context, keepSuffixes = emptySet())
     }
 
-    fun cleanupAbandonedSecretDirectories(context: Context, keepSuffix: String? = null): Int {
+    fun cleanupAbandonedSecretDirectories(
+        context: Context,
+        keepSuffixes: Set<String> = emptySet(),
+        keepSuffix: String? = null
+    ): Int {
+        val keepSet = buildSet {
+            keepSuffix?.let { add(it) }
+            addAll(keepSuffixes)
+        }
         var deletedCount = 0
         val dataRoot = context.dataDir ?: context.filesDir?.parentFile
         if (dataRoot != null && dataRoot.exists()) {
             dataRoot.listFiles()?.forEach { child ->
                 if (child.isDirectory && isSecretDirectoryName(child.name)) {
-                    val isActiveDir = keepSuffix != null && (
-                        child.name == "app_webview_$keepSuffix" ||
-                            child.name == "webview_$keepSuffix" ||
-                            child.name == keepSuffix
-                        )
+                    val isActiveDir = keepSet.any { suffix ->
+                        child.name == "app_webview_$suffix" ||
+                            child.name == "webview_$suffix" ||
+                            child.name == suffix
+                    }
                     if (!isActiveDir && deleteRecursively(child)) {
                         deletedCount++
                     }
@@ -95,11 +83,11 @@ object SecretSessionCleaner {
         cacheDirsToScan.forEach { dir ->
             dir.listFiles()?.forEach { child ->
                 if (child.isDirectory && isSecretDirectoryName(child.name)) {
-                    val isActiveCache = keepSuffix != null && (
-                        child.name == keepSuffix ||
-                            child.name == "app_webview_$keepSuffix" ||
-                            child.name == "webview_$keepSuffix"
-                        )
+                    val isActiveCache = keepSet.any { suffix ->
+                        child.name == suffix ||
+                            child.name == "app_webview_$suffix" ||
+                            child.name == "webview_$suffix"
+                    }
                     if (!isActiveCache && deleteRecursively(child)) {
                         deletedCount++
                     }

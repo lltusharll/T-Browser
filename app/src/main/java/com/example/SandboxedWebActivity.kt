@@ -208,8 +208,10 @@ open class SandboxedWebActivity : FragmentActivity() {
             ?: SandboxedAppEntity.OVERFLOW_SLOT
         isSecretSession = intent?.getBooleanExtra(SandboxLauncher.EXTRA_SECRET_EPHEMERAL, false) == true ||
             initialSlot == SandboxedAppEntity.SECRET_SLOT
+        val secretSessionId = intent?.getStringExtra(SandboxLauncher.EXTRA_SECRET_SESSION_ID)?.takeIf { it.isNotBlank() }
+            ?: java.util.UUID.randomUUID().toString()
         val dataSuffix = if (isSecretSession) {
-            SecretSessionCleaner.getOrInitProcessSecretSuffix(applicationContext)
+            SecretSessionCleaner.generateSessionSuffix(secretSessionId)
         } else {
             ProcessSlotAllocator.slotDataSuffix(initialSlot)
         }

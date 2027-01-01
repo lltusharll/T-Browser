@@ -60,6 +60,7 @@ object SandboxLauncher {
     const val EXTRA_MAIN_DNS_ENABLED = "sandbox_main_dns_enabled"
     const val EXTRA_MAIN_VPN_ENABLED = "sandbox_main_vpn_enabled"
     const val EXTRA_SEED_COOKIES = "sandbox_seed_cookies"
+    const val EXTRA_SECRET_SESSION_ID = "sandbox_secret_session_id"
 
     fun activityClassForSlot(slot: Int): Class<*> = when (slot) {
         0 -> SandboxSlot0Activity::class.java
@@ -150,6 +151,7 @@ object SandboxLauncher {
         val safeUrl = if (SecurityGuard.isSafeHttpUrl(url)) url else "https://duckduckgo.com"
         val host = UrlFormatter.extractHost(safeUrl)
         val ephemeralKey = "secret_ephemeral"
+        val sessionId = java.util.UUID.randomUUID().toString()
         return Intent(context, SandboxSecretActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse(safeUrl)
@@ -193,6 +195,7 @@ object SandboxLauncher {
             putExtra(EXTRA_FORCE_SOFTWARE, forceSoftwareRendering)
             putExtra(EXTRA_NEEDS_WIPE, true)
             putExtra(EXTRA_SECRET_EPHEMERAL, true)
+            putExtra(EXTRA_SECRET_SESSION_ID, sessionId)
         }
     }
 
