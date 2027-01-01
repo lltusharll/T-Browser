@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Android 11+ package visibility for optional VPN app handoff detection -->
+    <queries>
+        <package android:name="com.wireguard.android" />
+        <package android:name="ch.protonvpn.android" />
+        <package android:name="net.mullvad.mullvadvpn" />
+        <package android:name="org.torproject.android" />
+        <package android:name="com.cloudflare.onedotonedotonedotone" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MyApplication">
+
+        <!-- Opt out of Chromium WebView usage metrics telemetry -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 10 dedicated isolated OS process slots for true memory/execution/storage sandboxing -->
+        <activity
+            android:name=".SandboxSlot0Activity"
+            android:exported="false"
+            android:process=":sandbox_0"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot0"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot1Activity"
+            android:exported="false"
+            android:process=":sandbox_1"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot1"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot2Activity"
+            android:exported="false"
+            android:process=":sandbox_2"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot2"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot3Activity"
+            android:exported="false"
+            android:process=":sandbox_3"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot3"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot4Activity"
+            android:exported="false"
+            android:process=":sandbox_4"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot4"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot5Activity"
+            android:exported="false"
+            android:process=":sandbox_5"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot5"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot6Activity"
+            android:exported="false"
+            android:process=":sandbox_6"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot6"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot7Activity"
+            android:exported="false"
+            android:process=":sandbox_7"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot7"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot8Activity"
+            android:exported="false"
+            android:process=":sandbox_8"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot8"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+        <activity
+            android:name=".SandboxSlot9Activity"
+            android:exported="false"
+            android:process=":sandbox_9"
+            android:taskAffinity="com.aistudio.weblite.sandbox.slot9"
+            android:documentLaunchMode="intoExisting"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+
+        <!-- Overflow isolated process for apps beyond the 10 dedicated PID slots (uses per-app ProfileStore) -->
+        <activity
+            android:name=".SandboxOverflowActivity"
+            android:exported="false"
+            android:process=":sandbox_overflow"
+            android:taskAffinity="com.aistudio.weblite.sandbox.overflow"
+            android:documentLaunchMode="always"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:theme="@style/Theme.WebLite.Sandbox" />
+    </application>
+
+</manifest>

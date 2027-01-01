@@ -1,0 +1,6 @@
+{
+  "name": "WebLite Browser",
+  "description": "Minimalist Chromium-based Android web browser with sandboxed apps, ad blocking, VPN integration, and bottom tab bar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
