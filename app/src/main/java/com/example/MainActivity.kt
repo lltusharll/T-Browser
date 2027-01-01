@@ -8,10 +8,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import com.example.core.SecretSessionCleaner
 import com.example.core.SecurityGuard
 import com.example.ui.BrowserViewModel
 import com.example.ui.screens.BrowserMainScreen
 import com.example.ui.theme.MyApplicationTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var viewModel: BrowserViewModel
@@ -19,6 +23,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            SecretSessionCleaner.sweepIfSecretProcessDead(applicationContext)
+        }
 
         viewModel = ViewModelProvider(this)[BrowserViewModel::class.java]
 

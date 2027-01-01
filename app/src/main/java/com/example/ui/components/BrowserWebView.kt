@@ -49,40 +49,82 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
-import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.SandboxedWebActivity
 import com.example.core.AdBlocker
+import com.example.core.AndroidWebKitIncognitoAdapter
+import com.example.core.IncognitoBindResult
+import com.example.core.IncognitoIsolationManager
+import com.example.core.IncognitoProfileAdapter
 import com.example.core.SecurityGuard
 import com.example.core.WebViewRuntimeGuard
 import com.example.ui.TabItem
 import java.io.ByteArrayInputStream
 
 /**
- * Multi-tab WebView pool that retains live WebView instances per tab ID so switching tabs
- * preserves scroll position, forms, and back/forward history without reloading or flashing.
- * Incognito tabs receive their own ephemeral ProfileStore profile when supported so they never
- * mutate the global CookieManager used by normal tabs.
+ * Bounded LRU multi-tab WebView pool that retains live WebView instances up to [maxSize] (default 5).
+ * When exceeding max size, least-recently-used tabs are detached and destroyed cleanly, and background
+ * tabs pause timers/JS execution to conserve battery.
  */
-class WebViewPool {
-    private val views = LinkedHashMap<String, WebView>()
+class WebViewPool(
+    private val maxPoolSize: Int = 5,
+    private val incognitoAdapter: IncognitoProfileAdapter = AndroidWebKitIncognitoAdapter
+) {
+    private val views = LinkedHashMap<String, WebView>(16, 0.75f, true)
     private val incognitoProfiles = HashMap<String, String>()
     private val lastCommandVersions = HashMap<String, Int>()
 
     fun get(tabId: String): WebView? = views[tabId]
 
     fun getOrCreate(tabId: String, creator: () -> WebView): WebView {
-        return views.getOrPut(tabId, creator)
+        val existing = views[tabId]
+        if (existing != null) {
+            views.remove(tabId)
+            views[tabId] = existing
+            runCatching { existing.onResume() }
+            return existing
+        }
+
+        // Evict LRU tab if pool is full
+        if (views.size >= maxPoolSize) {
+            val oldestEntry = views.entries.iterator().takeIf { it.hasNext() }?.next()
+            if (oldestEntry != null) {
+                val evictedId = oldestEntry.key
+                val evictedView = oldestEntry.value
+                views.remove(evictedId)
+                (evictedView.parent as? ViewGroup)?.removeView(evictedView)
+                runCatching { evictedView.stopLoading() }
+                runCatching { evictedView.destroy() }
+                wipeAndDeleteIncognitoProfile(evictedId)
+                lastCommandVersions.remove(evictedId)
+            }
+        }
+
+        val created = creator()
+        views[tabId] = created
+        return created
+    }
+
+    fun setActiveTab(activeTabId: String) {
+        views.forEach { (tabId, wv) ->
+            if (tabId == activeTabId) {
+                runCatching { wv.onResume() }
+            } else {
+                runCatching { wv.onPause() }
+            }
+        }
     }
 
     fun registerIncognitoProfile(tabId: String, profileName: String) {
         incognitoProfiles[tabId] = profileName
     }
+
+    fun getIncognitoProfile(tabId: String): String? = incognitoProfiles[tabId]
 
     fun shouldExecuteLoadCommand(tabId: String, version: Int): Boolean {
         val last = lastCommandVersions[tabId] ?: -1
@@ -100,6 +142,7 @@ class WebViewPool {
             runCatching { target.stopLoading() }
             runCatching { target.destroy() }
         }
+        wipeAndDeleteIncognitoProfile(tabId)
         lastCommandVersions.remove(tabId)
     }
 
@@ -132,19 +175,7 @@ class WebViewPool {
 
     private fun wipeAndDeleteIncognitoProfile(tabId: String) {
         val profileName = incognitoProfiles.remove(tabId) ?: return
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            try {
-                val store = ProfileStore.getInstance()
-                store.getProfile(profileName)?.let { p ->
-                    p.cookieManager.removeAllCookies(null)
-                    p.cookieManager.flush()
-                    p.webStorage.deleteAllData()
-                }
-                store.deleteProfile(profileName)
-            } catch (_: Exception) {
-                // Best-effort cleanup
-            }
-        }
+        IncognitoIsolationManager.wipeProfile(profileName, incognitoAdapter)
     }
 }
 
@@ -168,6 +199,8 @@ fun BrowserWebViewHost(
     onFileChooserRequest: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean,
     onScrollHideChange: (Boolean) -> Unit = {},
     onPageColorExtracted: (String, Color?) -> Unit = { _, _ -> },
+    onOpenInSecretSession: (String) -> Unit = {},
+    onCloseTab: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentAdBlock by rememberUpdatedState(adBlockEnabled)
@@ -184,16 +217,24 @@ fun BrowserWebViewHost(
     val currentOnFileChooser by rememberUpdatedState(onFileChooserRequest)
     val currentOnScrollHide by rememberUpdatedState(onScrollHideChange)
     val currentOnPageColor by rememberUpdatedState(onPageColorExtracted)
+    val currentOnOpenSecret by rememberUpdatedState(onOpenInSecretSession)
+    val currentOnCloseTab by rememberUpdatedState(onCloseTab)
 
     val crashedTabs = remember { mutableStateMapOf<String, Boolean>() }
+    val isolationUnavailableReasons = remember { mutableStateMapOf<String, String>() }
     val softwareFallbackTabs = remember { mutableStateMapOf<String, Boolean>() }
     val recoveryAttempts = remember { mutableStateMapOf<String, Int>() }
     var recoveryEpoch by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(activeTab.id) {
+        pool.setActiveTab(activeTab.id)
+    }
 
     val tabIds = remember(tabs) { tabs.map { it.id }.toSet() }
     LaunchedEffect(tabIds) {
         pool.pruneClosedTabs(tabIds)
         crashedTabs.keys.filter { it !in tabIds }.forEach { crashedTabs.remove(it) }
+        isolationUnavailableReasons.keys.filter { it !in tabIds }.forEach { isolationUnavailableReasons.remove(it) }
         softwareFallbackTabs.keys.filter { it !in tabIds }.forEach { softwareFallbackTabs.remove(it) }
         recoveryAttempts.keys.filter { it !in tabIds }.forEach { recoveryAttempts.remove(it) }
     }
@@ -205,13 +246,64 @@ fun BrowserWebViewHost(
     }
 
     val isActiveCrashed = crashedTabs[activeTab.id] == true
+    val isolationBlockedReason = isolationUnavailableReasons[activeTab.id]
+        ?: if (activeTab.isIncognito && !AndroidWebKitIncognitoAdapter.isMultiProfileSupported()) {
+            "Private multi-profile isolation is unsupported by this WebView version. Opening here would share cookies with normal tabs."
+        } else {
+            null
+        }
     val useSoftwareForActive = WebViewRuntimeGuard.shouldUseSoftwareLayer(
         explicitSoftwarePreference = currentSoftware,
         crashFallbackActive = softwareFallbackTabs[activeTab.id] == true
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (isActiveCrashed) {
+        if (isolationBlockedReason != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(32.dp)
+                    .testTag("incognito_isolation_unavailable_card"),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(36.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Incognito isolation unavailable",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "$isolationBlockedReason Use Secret mode for an isolated container process instead.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = { currentOnOpenSecret(activeTab.url) },
+                    modifier = Modifier.testTag("incognito_open_secret_button")
+                ) {
+                    Text("Open in Secret session")
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                androidx.compose.material3.TextButton(
+                    onClick = { currentOnCloseTab(activeTab.id) },
+                    modifier = Modifier.testTag("incognito_close_tab_button")
+                ) {
+                    Text("Close private tab")
+                }
+            }
+        } else if (isActiveCrashed) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -279,6 +371,9 @@ fun BrowserWebViewHost(
                                 onFileChooser = currentOnFileChooser,
                                 onScrollHide = { hide -> currentOnScrollHide(hide) },
                                 onPageColor = { id, c -> currentOnPageColor(id, c) },
+                                onIsolationUnavailable = { id, reason ->
+                                    isolationUnavailableReasons[id] = reason
+                                },
                                 onRendererCrashed = { crashedId ->
                                     val attempts = recoveryAttempts[crashedId] ?: 0
                                     softwareFallbackTabs[crashedId] = true
@@ -346,6 +441,7 @@ private fun createBrowserWebView(
     onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean,
     onScrollHide: (Boolean) -> Unit,
     onPageColor: (String, Color?) -> Unit,
+    onIsolationUnavailable: (String, String) -> Unit,
     onRendererCrashed: (String) -> Unit
 ): WebView {
     return WebView(context).apply {
@@ -362,28 +458,34 @@ private fun createBrowserWebView(
             }
         }
 
-        var incognitoCookieManager: CookieManager? = null
-        if (isIncognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            try {
-                val profileName = "incognito_${tabId.replace(Regex("[^a-zA-Z0-9_]"), "_").take(24)}"
-                val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
-                WebViewCompat.setProfile(this, profile.name)
-                profile.cookieManager.setAcceptCookie(true)
-                profile.cookieManager.setAcceptThirdPartyCookies(this, false)
-                incognitoCookieManager = profile.cookieManager
-                pool.registerIncognitoProfile(tabId, profile.name)
-            } catch (_: Exception) {
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        val incognitoCookieManager: CookieManager?
+        if (isIncognito) {
+            when (val bindResult = IncognitoIsolationManager.bindStrictIncognito(this, tabId)) {
+                is IncognitoBindResult.Isolated -> {
+                    incognitoCookieManager = bindResult.cookieManager
+                    pool.registerIncognitoProfile(tabId, bindResult.profileName)
+                }
+                is IncognitoBindResult.Unavailable -> {
+                    // Fail closed: never touch global CookieManager or load URL in an un-isolated WebView
+                    runCatching { stopLoading() }
+                    runCatching { destroy() }
+                    onIsolationUnavailable(tabId, bindResult.reason)
+                    return this
+                }
             }
         } else {
-            // Never mutate global acceptCookie for normal tabs when opening incognito
+            incognitoCookieManager = null
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         }
 
         settings.apply {
             javaScriptEnabled = true
-            domStorageEnabled = !isIncognito
+            domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            databaseEnabled = true
+            @Suppress("DEPRECATION")
+            saveFormData = true
             loadWithOverviewMode = true
             useWideViewPort = true
             builtInZoomControls = true
@@ -391,8 +493,8 @@ private fun createBrowserWebView(
             setSupportZoom(true)
             allowFileAccess = false
             allowContentAccess = false
-            javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = true
+            setSupportMultipleWindows(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setGeolocationEnabled(false)
             cacheMode = if (isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
@@ -412,7 +514,7 @@ private fun createBrowserWebView(
                 userAgent = userAgent,
                 contentDisposition = contentDisposition,
                 mimetype = mimetype,
-                cookieManager = incognitoCookieManager ?: if (isIncognito) null else CookieManager.getInstance(),
+                cookieManager = if (isIncognito) incognitoCookieManager else CookieManager.getInstance(),
                 skipCookies = isIncognito && incognitoCookieManager == null
             )
         }

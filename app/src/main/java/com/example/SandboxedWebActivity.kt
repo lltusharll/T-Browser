@@ -151,6 +151,7 @@ import com.example.core.ProcessSlotAllocator
 import com.example.core.ReaderArticle
 import com.example.core.ReaderModeExtractor
 import com.example.core.SandboxLauncher
+import com.example.core.SecretSessionCleaner
 import com.example.core.SecurityGuard
 import com.example.core.SecurityLevel
 import com.example.core.ShareUtils
@@ -207,7 +208,11 @@ open class SandboxedWebActivity : FragmentActivity() {
             ?: SandboxedAppEntity.OVERFLOW_SLOT
         isSecretSession = intent?.getBooleanExtra(SandboxLauncher.EXTRA_SECRET_EPHEMERAL, false) == true ||
             initialSlot == SandboxedAppEntity.SECRET_SLOT
-        val dataSuffix = ProcessSlotAllocator.slotDataSuffix(initialSlot)
+        val dataSuffix = if (isSecretSession) {
+            SecretSessionCleaner.getOrInitProcessSecretSuffix(applicationContext)
+        } else {
+            ProcessSlotAllocator.slotDataSuffix(initialSlot)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
@@ -695,7 +700,11 @@ open class SandboxedWebActivity : FragmentActivity() {
 
                                 settings.apply {
                                     javaScriptEnabled = allowJs
-                                    domStorageEnabled = true
+                                    domStorageEnabled = !isSecretSession
+                                    @Suppress("DEPRECATION")
+                                    databaseEnabled = !isSecretSession
+                                    @Suppress("DEPRECATION")
+                                    saveFormData = !isSecretSession
                                     loadWithOverviewMode = true
                                     useWideViewPort = true
                                     builtInZoomControls = true
@@ -710,7 +719,7 @@ open class SandboxedWebActivity : FragmentActivity() {
                                     javaScriptCanOpenWindowsAutomatically = allowPopups
                                     setSupportMultipleWindows(false)
                                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                    setGeolocationEnabled(allowLocation)
+                                    setGeolocationEnabled(allowLocation && !isSecretSession)
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                         safeBrowsingEnabled = true
                                     }
@@ -1635,10 +1644,12 @@ open class SandboxedWebActivity : FragmentActivity() {
                 }
                 if (deleteProfile) runCatching { store.deleteProfile(activeProfileKey) }
             } else {
+                CookieManager.getInstance().removeSessionCookies(null)
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
                 WebStorage.getInstance().deleteAllData()
             }
+            wv?.clearSslPreferences()
             wv?.clearCache(true)
             wv?.clearHistory()
             wv?.clearFormData()

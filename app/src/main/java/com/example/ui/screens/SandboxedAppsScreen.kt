@@ -537,7 +537,7 @@ fun SandboxedAppsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
-                SheetActionItem(Icons.Default.VisibilityOff, "Open secretly (zero-trace PID)") {
+                SheetActionItem(Icons.Default.VisibilityOff, "Open secretly (ephemeral PID)") {
                     actionSheetApp = null
                     onLaunchSecret(app)
                 }

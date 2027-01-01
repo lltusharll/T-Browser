@@ -159,7 +159,7 @@ fun MenuBottomSheet(
                     ActionTile(
                         Icons.Default.Lock,
                         "Secret window",
-                        "zero trace pid",
+                        "ephemeral pid",
                         "menu_secret_window",
                         Modifier.weight(1f),
                         accent = MaterialTheme.colorScheme.tertiary

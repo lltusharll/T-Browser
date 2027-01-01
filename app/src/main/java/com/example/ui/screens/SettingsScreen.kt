@@ -273,7 +273,7 @@ fun SettingsScreen(
 
                         HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                        // Encrypted DNS / DoH enable/disable + compact inline control
+                        // Encrypted DNS / DoH diagnostics & OS Private DNS status
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -281,8 +281,8 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             FlatSwitchRow(
-                                title = "Encrypted DNS (DoH)",
-                                subtitle = if (dnsEnabled) "Using ${selectedResolver.label} profile" else "Disabled — using default system/network DNS",
+                                title = "Encrypted DNS diagnostics",
+                                subtitle = if (dnsEnabled) "DoH probe profiles active (${selectedResolver.label})" else "Disabled",
                                 checked = dnsEnabled,
                                 tag = "setting_dns_enabled",
                                 onCheckedChange = onToggleDnsEnabled
@@ -294,6 +294,16 @@ fun SettingsScreen(
                                     tagPrefix = "doh_",
                                     tagKeys = NetworkPrivacyManager.resolvers.map { it.id },
                                     onSelect = { idx -> onSelectDohResolver(NetworkPrivacyManager.resolvers[idx]) }
+                                )
+                                val dnsStatus = remember(context) { NetworkPrivacyManager(context).checkPrivateDnsStatusNow() }
+                                Text(
+                                    text = if (dnsStatus.isActive) {
+                                        "✓ OS Private DNS active${if (!dnsStatus.hostname.isNullOrBlank()) " (${dnsStatus.hostname})" else ""}"
+                                    } else {
+                                        "Note: WebView routes through OS network/Private DNS. Set OS Private DNS in Android settings for system-wide DoH enforcement."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = if (dnsStatus.isActive) ShieldGreen else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Row(
                                     modifier = Modifier
@@ -319,7 +329,7 @@ fun SettingsScreen(
                                 }
                                 dohProbeResult?.let { res ->
                                     Text(
-                                        text = "${if (res.success) "✓" else "✕"} ${res.message}",
+                                        text = "${if (res.success) "✓" else "✕"} ${res.message} (Probe reachability only)",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                         color = if (res.success) ShieldGreen else MaterialTheme.colorScheme.error
                                     )
@@ -339,7 +349,7 @@ fun SettingsScreen(
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                         }
-                                        Text(if (isProbingDoh) "Testing" else "Test DoH")
+                                        Text(if (isProbingDoh) "Testing" else "Test DoH Reachability")
                                     }
                                     OutlinedButton(
                                         onClick = onOpenPrivateDnsSettings,
@@ -355,7 +365,7 @@ fun SettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "System Private DNS can also be turned off in Android settings.",
+                                        text = "System Private DNS can be managed in Android settings.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f)

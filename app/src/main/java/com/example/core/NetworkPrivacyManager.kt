@@ -115,6 +115,28 @@ class NetworkPrivacyManager(private val context: Context) {
         }
     }
 
+    data class PrivateDnsStatus(
+        val isActive: Boolean,
+        val hostname: String?
+    )
+
+    fun checkPrivateDnsStatusNow(): PrivateDnsStatus {
+        return try {
+            val activeNetwork = connectivityManager.activeNetwork ?: return PrivateDnsStatus(false, null)
+            val lp = connectivityManager.getLinkProperties(activeNetwork) ?: return PrivateDnsStatus(false, null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PrivateDnsStatus(
+                    isActive = lp.isPrivateDnsActive,
+                    hostname = lp.privateDnsServerName
+                )
+            } else {
+                PrivateDnsStatus(false, null)
+            }
+        } catch (_: Exception) {
+            PrivateDnsStatus(false, null)
+        }
+    }
+
     suspend fun testDohResolver(resolver: DohResolver): DohProbeResult = withContext(Dispatchers.IO) {
         val startMs = System.currentTimeMillis()
         return@withContext try {

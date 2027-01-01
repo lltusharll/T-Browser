@@ -371,6 +371,12 @@ fun BrowserMainScreen(viewModel: BrowserViewModel) {
                             },
                             onPageColorExtracted = { tabId, tintColor ->
                                 pageTintColors[tabId] = tintColor
+                            },
+                            onOpenInSecretSession = { url ->
+                                viewModel.launchSecretSession(url, "Secret Session", context)
+                            },
+                            onCloseTab = { tabId ->
+                                viewModel.closeTab(tabId)
                             }
                         )
 

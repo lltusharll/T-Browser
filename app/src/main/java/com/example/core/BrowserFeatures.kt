@@ -202,26 +202,53 @@ object ReaderModeExtractor {
 
     private val readerHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .followRedirects(true)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
     suspend fun fetchAndExtract(url: String): ReaderArticle? = withContext(Dispatchers.IO) {
-        if (!SecurityGuard.isSafeHttpUrl(url)) return@withContext null
+        if (!SecurityGuard.isPublicHttpUrl(url)) return@withContext null
         runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", UserAgentPresets.MOBILE_CHROME)
-                .header("Accept", "text/html,application/xhtml+xml")
-                .build()
-            readerHttpClient.newCall(req).execute().use { resp ->
+            var currentUrl = url
+            var finalResp: okhttp3.Response? = null
+            for (hop in 0 until 4) {
+                if (!SecurityGuard.isPublicHttpUrl(currentUrl)) return@runCatching null
+                val req = Request.Builder()
+                    .url(currentUrl)
+                    .header("User-Agent", UserAgentPresets.MOBILE_CHROME)
+                    .header("Accept", "text/html,application/xhtml+xml")
+                    .build()
+                val resp = readerHttpClient.newCall(req).execute()
+                if (resp.isRedirect) {
+                    val location = resp.header("Location")
+                    resp.close()
+                    if (location.isNullOrBlank()) return@runCatching null
+                    currentUrl = java.net.URI(currentUrl).resolve(location).toString()
+                } else {
+                    finalResp = resp
+                    break
+                }
+            }
+            finalResp?.use { resp ->
                 if (!resp.isSuccessful) return@runCatching null
+                val contentType = resp.header("Content-Type") ?: resp.body?.contentType()?.toString()
+                if (!ManifestMetadataFetcher.isAllowedHtmlContentType(contentType)) {
+                    return@runCatching null
+                }
                 val body = resp.body ?: return@runCatching null
-                val html = body.source().readUtf8()
-                    .let { if (it.length > 1_500_000) it.substring(0, 1_500_000) else it }
-                extractFromHtml(html, resp.request.url.toString())
+                val bytes = body.byteStream().use { stream ->
+                    ManifestMetadataFetcher.readBoundedStream(
+                        stream,
+                        maxBytes = 1_500_000,
+                        rejectIfExceeded = false
+                    )
+                } ?: return@runCatching null
+                if (bytes.isEmpty()) return@runCatching null
+                extractFromHtml(String(bytes, Charsets.UTF_8), resp.request.url.toString())
             }
         }.getOrNull()
     }
