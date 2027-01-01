@@ -707,8 +707,8 @@ open class SandboxedWebActivity : FragmentActivity() {
                                     databaseEnabled = !isSecretSession
                                     @Suppress("DEPRECATION")
                                     saveFormData = !isSecretSession
-                                    loadWithOverviewMode = true
-                                    useWideViewPort = true
+                                    loadWithOverviewMode = desktopMode
+                                    useWideViewPort = desktopMode
                                     builtInZoomControls = true
                                     displayZoomControls = false
                                     setSupportZoom(true)

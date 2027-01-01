@@ -486,8 +486,8 @@ private fun createBrowserWebView(
             databaseEnabled = true
             @Suppress("DEPRECATION")
             saveFormData = true
-            loadWithOverviewMode = true
-            useWideViewPort = true
+            loadWithOverviewMode = desktopMode
+            useWideViewPort = desktopMode
             builtInZoomControls = true
             displayZoomControls = false
             setSupportZoom(true)
@@ -556,7 +556,7 @@ private fun createBrowserWebView(
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (view != null) {
-                    if (view.settings.userAgentString == SandboxedWebActivity.DESKTOP_UA) {
+                    if (desktopMode && view.settings.userAgentString == SandboxedWebActivity.DESKTOP_UA) {
                         SandboxedWebActivity.injectDesktopViewport(view)
                     }
                     view.evaluateJavascript(PAGE_COLOR_PROBE_JS) { raw ->
