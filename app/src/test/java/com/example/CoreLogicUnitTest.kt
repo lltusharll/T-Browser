@@ -78,8 +78,10 @@ class CoreLogicUnitTest {
 
         assertEquals("Isolated PID #3", ProcessSlotAllocator.slotLabel(3))
         assertEquals("Overflow Profile", ProcessSlotAllocator.slotLabel(SandboxedAppEntity.OVERFLOW_SLOT))
+        assertEquals("Secret Ephemeral PID", ProcessSlotAllocator.slotLabel(SandboxedAppEntity.SECRET_SLOT))
         assertEquals("sandbox_slot_7", ProcessSlotAllocator.slotDataSuffix(7))
         assertEquals("sandbox_overflow", ProcessSlotAllocator.slotDataSuffix(SandboxedAppEntity.OVERFLOW_SLOT))
+        assertEquals("sandbox_secret", ProcessSlotAllocator.slotDataSuffix(SandboxedAppEntity.SECRET_SLOT))
     }
 
     @Test
@@ -113,5 +115,72 @@ class CoreLogicUnitTest {
         assertEquals("passwd", com.example.core.SecurityGuard.sanitizeDownloadFileName("/etc/passwd"))
         assertEquals("evil.apk", com.example.core.SecurityGuard.sanitizeDownloadFileName("..\\..\\evil.apk"))
         assertTrue(com.example.core.SecurityGuard.sanitizeDownloadFileName("...").startsWith("download_"))
+    }
+
+    @Test
+    fun `security profiles match expected minimal balanced strict and lockdown presets`() {
+        val minimal = com.example.core.SiteSecurityConfig.forLevel(com.example.core.SecurityLevel.MINIMAL)
+        assertFalse(minimal.adBlock)
+        assertFalse(minimal.originLock)
+        assertTrue(minimal.allowJs)
+        assertEquals(com.example.core.SecurityLevel.MINIMAL, com.example.core.SiteSecurityConfig.detectMatchingLevel(minimal))
+
+        val balanced = com.example.core.SiteSecurityConfig.forLevel(com.example.core.SecurityLevel.BALANCED)
+        assertTrue(balanced.adBlock)
+        assertTrue(balanced.originLock)
+        assertTrue(balanced.allowFileUploads)
+        assertFalse(balanced.allowThirdPartyCookies)
+        assertEquals(com.example.core.SecurityLevel.BALANCED, com.example.core.SiteSecurityConfig.detectMatchingLevel(balanced))
+
+        val lockdown = com.example.core.SiteSecurityConfig.forLevel(com.example.core.SecurityLevel.LOCKDOWN)
+        assertFalse(lockdown.allowJs)
+        assertFalse(lockdown.loadImages)
+        assertFalse(lockdown.allowFileUploads)
+        assertTrue(lockdown.blockScreenshots)
+        assertEquals(com.example.core.SecurityLevel.LOCKDOWN, com.example.core.SiteSecurityConfig.detectMatchingLevel(lockdown))
+
+        val custom = balanced.copy(allowCamera = true)
+        assertEquals(null, com.example.core.SiteSecurityConfig.detectMatchingLevel(custom))
+    }
+
+    @Test
+    fun `theme studio normalizes hex codes and matches curated palettes`() {
+        assertEquals("#4F7A65", com.example.ui.theme.normalizeHex("4f7a65"))
+        assertEquals("#9A8460", com.example.ui.theme.normalizeHex("#9a8460"))
+        assertEquals("#4F7A65", com.example.ui.theme.normalizeHex("not-a-color"))
+
+        val matched = com.example.ui.theme.CuratedPalette.matchColors("#4f7a65", "#9a8460")
+        assertEquals(com.example.ui.theme.CuratedPalette.SAGA_SAGE, matched)
+        assertEquals(
+            com.example.ui.theme.CuratedPalette.WALNUT_CLUB,
+            com.example.ui.theme.CuratedPalette.matchColors("#6E4B33", "#3E5C4A")
+        )
+        assertEquals(null, com.example.ui.theme.CuratedPalette.matchColors("#4F7A65", "#6E8CA0"))
+
+        val defaults = com.example.ui.theme.ThemeConfig()
+        assertEquals("Saga Sage", defaults.paletteLabel)
+        assertTrue(defaults.tintBackground)
+    }
+
+    @Test
+    fun `share utils extracts first safe http url from shared text`() {
+        assertEquals(
+            "https://example.com/article?id=42",
+            com.example.core.ShareUtils.extractFirstHttpUrl("Check this out: https://example.com/article?id=42.")
+        )
+        assertEquals(null, com.example.core.ShareUtils.extractFirstHttpUrl("javascript:alert(1)"))
+        assertEquals(null, com.example.core.ShareUtils.extractFirstHttpUrl("No links here"))
+    }
+
+    @Test
+    fun `document parser handles quoted csv fields and escaped quotes`() {
+        assertEquals(
+            listOf("Alice", "Engineering, Core", "Says \"hi\""),
+            com.example.core.DocumentParser.parseCsvLine("Alice, \"Engineering, Core\", \"Says \"\"hi\"\"\"", ',')
+        )
+        assertEquals(
+            listOf("Col1", "Col2", "Col3"),
+            com.example.core.DocumentParser.parseCsvLine("Col1\tCol2\tCol3", '\t')
+        )
     }
 }

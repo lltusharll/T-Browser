@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SandboxedAppEntity::class,
         SettingsEntity::class
     ],
-    version = 2,
+    version = 6,
     exportSchema = false
 )
 abstract class BrowserDatabase : RoomDatabase() {
@@ -26,7 +26,6 @@ abstract class BrowserDatabase : RoomDatabase() {
 
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Rebuild sandboxed_apps with new isolation columns, deduplicated URLs, and unique index
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS sandboxed_apps_new (
@@ -85,7 +84,7 @@ abstract class BrowserDatabase : RoomDatabase() {
                             ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, 1, 0, 0, 0, 0, ?, ?)
                             """.trimIndent(),
                             arrayOf<Any>(
-                                id, name, rawUrl, host, emoji, "#0F766E",
+                                id, name, rawUrl, host, emoji, "#6B8260",
                                 slot, profileKey, adBlock, isolated, ts, ts
                             )
                         )
@@ -103,6 +102,45 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN allowFileUploads INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN allowJs INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN allowPopups INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN allowThirdPartyCookies INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN loadImages INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN autoPlayMedia INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN textZoomPercent INTEGER NOT NULL DEFAULT 100")
+            }
+        }
+
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN securityLevel TEXT NOT NULL DEFAULT 'INHERIT'")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN themeModeOverride TEXT NOT NULL DEFAULT 'INHERIT'")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN blockScreenshots INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN immersiveFullscreen INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN biometricLockEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN autoWipeOnClose INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN customUserAgent TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN userScript TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN userCss TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN userScriptEnabled INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN dnsOverride TEXT NOT NULL DEFAULT 'INHERIT'")
+                db.execSQL("ALTER TABLE sandboxed_apps ADD COLUMN vpnPolicy TEXT NOT NULL DEFAULT 'INHERIT'")
+            }
+        }
+
         fun getDatabase(context: Context): BrowserDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -110,8 +148,7 @@ abstract class BrowserDatabase : RoomDatabase() {
                     BrowserDatabase::class.java,
                     "weblite_browser_db"
                 )
-                    .addMigrations(MIGRATION_1_2)
-                    .enableMultiInstanceInvalidation()
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                 INSTANCE = instance
                 instance

@@ -2,75 +2,53 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Shared semantic status accents (calm, harmonious across all palettes)
-val ShieldGreen = Color(0xFF81C784)
-val ShieldGreenLight = Color(0xFF2E7D32)
-val AmberWarn = Color(0xFFE6B86E)
-val SoftCoralError = Color(0xFFEB8A8A)
-val CrimsonError = Color(0xFFBA3A3A)
+// Semantic status accents (muted, hardware-calibrated)
+val ShieldGreen = Color(0xFF4F7A65)
+val ShieldGreenDark = Color(0xFF7CB898)
+val ShieldGreenLight = Color(0xFF3E6853)
+val AmberWarn = Color(0xFFD9AE6A)
+val SoftCoralError = Color(0xFFE07D7D)
+val CrimsonError = Color(0xFFB33939)
 
-// Neutral AMOLED Dark surfaces (with subtle organic warmth for Pixel 5 Sorta Sage)
+// Neutral AMOLED & Charcoal Dark bases
 val AmoledBlack = Color(0xFF000000)
-val CharcoalBg = Color(0xFF121412)
-val ObsidianContainerLow = Color(0xFF0A0C0A)
-val ObsidianSurface = Color(0xFF101310)
-val ObsidianContainer = Color(0xFF161A16)
-val ObsidianContainerHigh = Color(0xFF1C211C)
-val ObsidianContainerHighest = Color(0xFF242A24)
-val SlateBorder = Color(0xFF2C342D)
-val IceWhite = Color(0xFFECF0EA)
-val MutedSlate = Color(0xFF96A195)
+val CharcoalBg = Color(0xFF111412)
+val DarkSurfaceBase = Color(0xFF171B18)
+val DarkSurfaceHigh = Color(0xFF1F2521)
+val DarkSurfaceHighest = Color(0xFF28302A)
+val SlateBorder = Color(0xFF2D362F)
+val IceWhite = Color(0xFFEDF1EC)
+val MutedSlate = Color(0xFF98A39A)
 
-// Warm Stone Light surfaces (Pixel 5 hardware-inspired organic light mode)
-val StoneBg = Color(0xFFF3F5F0)
+// Soft botanical light surfaces (Shatranj Theme Studio)
 val PureWhite = Color(0xFFFFFFFF)
-val LightContainer = Color(0xFFEAECE6)
-val LightContainerHigh = Color(0xFFE0E4DC)
-val LightBorder = Color(0xFFC8CFC2)
-val DeepSlateText = Color(0xFF181D17)
-val SlateSecondaryText = Color(0xFF4F5A4D)
+val LightSheetSurface = Color(0xFFF6F8F4)
+val LightBgBase = Color(0xFFEDF0EA)
+val LightContainer = Color(0xFFE3E8DF)
+val LightContainerHigh = Color(0xFFD8DFD4)
+val LightContainerHighest = Color(0xFFCDD5C9)
+val LightBorder = Color(0xFFCBD2C7)
+val DeepSlateText = Color(0xFF19201B)
+val SlateSecondaryText = Color(0xFF5D6A60)
 
-// 1. Pixel 5 "Sorta Sage" (Default signature palette)
-val SageDark = Color(0xFF9CAF88)
-val SageDarkInk = Color(0xFF141D11)
-val SageDarkContainer = Color(0xFF273322)
-val SageDarkOnContainer = Color(0xFFDCE8D3)
-val SageLight = Color(0xFF566B49)
-val SageLightContainer = Color(0xFFDCE6D4)
-val SageLightOnContainer = Color(0xFF1B2715)
+// Curated Shatranj primary & secondary palette swatches
+val SagaSagePrimaryHex = "#4F7A65"
+val SagaSageSecondaryHex = "#9A8460"
 
-// 2. Slate & Electric Teal
-val ElectricTeal = Color(0xFF56CFC1)
-val ElectricTealInk = Color(0xFF042F2E)
-val ElectricTealContainer = Color(0xFF123B38)
-val ElectricTealOnContainer = Color(0xFFB5F5EC)
-val DeepTeal = Color(0xFF0F766E)
-val DeepTealContainer = Color(0xFFCCFBF1)
-val DeepTealOnContainer = Color(0xFF134E4A)
+val PrimarySwatchHexes = listOf(
+    "#4F7A65", // Saga Sage
+    "#2F7A78", // Coastal Teal
+    "#4F6B54", // Deep Moss
+    "#4A628A", // Indigo Fog
+    "#7F5539", // Walnut Club
+    "#715573"  // Dusty Plum
+)
 
-// 3. Pixel Blue (Clearly Blue / Soft Sky)
-val PixelBlueDark = Color(0xFF8AB4F8)
-val PixelBlueDarkInk = Color(0xFF0A2540)
-val PixelBlueDarkContainer = Color(0xFF1B3354)
-val PixelBlueDarkOnContainer = Color(0xFFD3E3FD)
-val PixelBlueLight = Color(0xFF2563EB)
-val PixelBlueLightContainer = Color(0xFFDBEAFE)
-val PixelBlueLightOnContainer = Color(0xFF1E3A8A)
-
-// 4. Terracotta ("Oh So Orange" muted clay)
-val TerracottaDark = Color(0xFFE2A27E)
-val TerracottaDarkInk = Color(0xFF2F1507)
-val TerracottaDarkContainer = Color(0xFF422719)
-val TerracottaDarkOnContainer = Color(0xFFFADBC8)
-val TerracottaLight = Color(0xFFB45309)
-val TerracottaLightContainer = Color(0xFFFEF0E3)
-val TerracottaLightOnContainer = Color(0xFF4D2204)
-
-// 5. Storm Slate (Minimal monochrome graphite)
-val StormDark = Color(0xFFB8C4CE)
-val StormDarkInk = Color(0xFF151C22)
-val StormDarkContainer = Color(0xFF252E36)
-val StormDarkOnContainer = Color(0xFFE1E8EE)
-val StormLight = Color(0xFF3F4C59)
-val StormLightContainer = Color(0xFFE2E8F0)
-val StormLightOnContainer = Color(0xFF1E293B)
+val SecondarySwatchHexes = listOf(
+    "#9A8460", // Mineral Sand
+    "#6E8CA0", // Slate Mist
+    "#986E70", // Muted Clay
+    "#8C9E6D", // Soft Olive
+    "#506D57", // Tournament Felt
+    "#B08E70"  // Sandstone
+)

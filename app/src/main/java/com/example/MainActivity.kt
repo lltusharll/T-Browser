@@ -22,15 +22,16 @@ class MainActivity : ComponentActivity() {
 
         viewModel = ViewModelProvider(this)[BrowserViewModel::class.java]
 
-        // Only consume incoming URL once on fresh launch (never duplicate on rotation)
+        // Cold launch always opens a fresh new tab unless launched with an external URL or share intent
         if (savedInstanceState == null) {
-            consumeIncomingUrl(intent)
+            if (!consumeIncomingUrl(intent)) {
+                viewModel.resetToFreshTab()
+            }
         }
 
         setContent {
-            val themeMode by viewModel.themeMode.collectAsState()
-            val accentPalette by viewModel.accentPalette.collectAsState()
-            MyApplicationTheme(themeMode = themeMode, accentPalette = accentPalette) {
+            val themeConfig by viewModel.themeConfig.collectAsState()
+            MyApplicationTheme(themeConfig = themeConfig) {
                 BrowserMainScreen(viewModel = viewModel)
             }
         }
@@ -39,17 +40,31 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeIncomingUrl(intent)
+        if (!consumeIncomingUrl(intent) &&
+            intent.action == Intent.ACTION_MAIN &&
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        ) {
+            viewModel.openNewTab()
+        }
     }
 
-    private fun consumeIncomingUrl(intent: Intent?) {
-        val incomingUrl = intent?.getStringExtra("open_url")
-            ?: intent?.data?.toString()
-            ?: return
+    private fun consumeIncomingUrl(intent: Intent?): Boolean {
+        intent ?: return false
+        val sharedText = if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent.getStringExtra(Intent.EXTRA_TEXT)
+        } else null
+        val incomingUrl = intent.getStringExtra("open_url")
+            ?: intent.data?.toString()
+            ?: com.example.core.ShareUtils.extractFirstHttpUrl(sharedText)
+            ?: return false
         if (SecurityGuard.isSafeHttpUrl(incomingUrl)) {
-            viewModel.openNewTab(incomingUrl)
+            viewModel.handleIncomingExternalUrl(incomingUrl, this)
+            intent.removeExtra("open_url")
+            intent.removeExtra(Intent.EXTRA_TEXT)
+            intent.data = null
+            return true
         }
-        intent?.removeExtra("open_url")
-        intent?.data = null
+        return false
     }
 }

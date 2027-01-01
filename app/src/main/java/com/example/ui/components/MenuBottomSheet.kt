@@ -13,22 +13,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.AddModerator
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.DesktopMac
+import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Https
-import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -49,7 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.ShieldGreen
+import com.example.ui.theme.JetBrainsMonoFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,10 +75,17 @@ fun MenuBottomSheet(
     onToggleBookmark: () -> Unit,
     onNewTab: () -> Unit,
     onNewIncognitoTab: () -> Unit,
+    onLaunchSecret: () -> Unit,
     onOpenSandboxedApps: () -> Unit,
     onOpenBookmarksHistory: () -> Unit,
+    onOpenThemeStudio: () -> Unit,
     onOpenSettings: () -> Unit,
     onInstallSandboxApp: () -> Unit,
+    onFindInPage: () -> Unit,
+    onOpenReaderMode: () -> Unit,
+    onSaveAsPdf: () -> Unit,
+    onSharePage: () -> Unit,
+    onOpenDocumentViewer: () -> Unit,
     onToggleDesktopMode: () -> Unit,
     onToggleHttpsOnly: () -> Unit,
     onToggleAdBlock: () -> Unit
@@ -83,81 +94,91 @@ fun MenuBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 22.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header row with quick browser actions
+            // Compact top navigation bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "WebLite",
+                    text = if (isStartPage) "weblite" else currentTitle.ifBlank { "page" },
                     style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                HeaderIconButton(Icons.Default.Home, "Start Page") {
-                    onDismiss(); onHome()
-                }
+                SheetIconAction(Icons.Default.Home, "Start") { onDismiss(); onHome() }
+                SheetIconAction(
+                    icon = Icons.Default.Palette,
+                    description = "Theme Studio",
+                    tint = MaterialTheme.colorScheme.primary,
+                    tag = "menu_theme_studio_button"
+                ) { onDismiss(); onOpenThemeStudio() }
                 if (!isStartPage) {
-                    HeaderIconButton(
+                    SheetIconAction(
                         icon = Icons.AutoMirrored.Filled.ArrowForward,
                         description = "Forward",
                         enabled = canGoForward
-                    ) {
-                        onDismiss(); onForward()
-                    }
-                    HeaderIconButton(
+                    ) { onDismiss(); onForward() }
+                    SheetIconAction(
                         icon = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        description = if (isBookmarked) "Remove Bookmark" else "Add Bookmark",
+                        description = if (isBookmarked) "Remove bookmark" else "Save bookmark",
                         tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         tag = "menu_bookmark_button"
-                    ) {
-                        onDismiss(); onToggleBookmark()
-                    }
-                    HeaderIconButton(
+                    ) { onDismiss(); onToggleBookmark() }
+                    SheetIconAction(
                         icon = Icons.Default.Refresh,
-                        description = "Reload Page",
+                        description = "Reload",
                         tag = "menu_reload_button"
-                    ) {
-                        onDismiss(); onReload()
+                    ) { onDismiss(); onReload() }
+                }
+            }
+
+            // 2x2 architectural action pad
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionTile(Icons.Default.Add, "New tab", "tab", "menu_new_tab", Modifier.weight(1f)) {
+                        onDismiss(); onNewTab()
+                    }
+                    ActionTile(Icons.Default.VisibilityOff, "Private tab", "no history", "menu_incognito_tab", Modifier.weight(1f)) {
+                        onDismiss(); onNewIncognitoTab()
                     }
                 }
-            }
-
-            // Quick Actions Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                MenuQuickAction(Icons.Default.Add, "New Tab", "menu_new_tab") {
-                    onDismiss(); onNewTab()
-                }
-                MenuQuickAction(Icons.Default.VisibilityOff, "Private", "menu_incognito_tab") {
-                    onDismiss(); onNewIncognitoTab()
-                }
-                MenuQuickAction(Icons.Default.Bookmark, "Saved", "menu_saved") {
-                    onDismiss(); onOpenBookmarksHistory()
-                }
-                MenuQuickAction(Icons.Default.Settings, "Themes", "menu_settings") {
-                    onDismiss(); onOpenSettings()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionTile(
+                        Icons.Default.Lock,
+                        "Secret window",
+                        "zero trace pid",
+                        "menu_secret_window",
+                        Modifier.weight(1f),
+                        accent = MaterialTheme.colorScheme.tertiary
+                    ) { onDismiss(); onLaunchSecret() }
+                    ActionTile(
+                        Icons.Default.GridView,
+                        "Apps manager",
+                        if (sandboxAppCount == 0) "isolate sites" else "$sandboxAppCount isolated",
+                        "menu_open_drawer",
+                        Modifier.weight(1f)
+                    ) { onDismiss(); onOpenSandboxedApps() }
                 }
             }
 
-            // Primary Install Sandboxed App CTA Card
+            // Highlighted isolate action row
             Surface(
                 onClick = { onDismiss(); onInstallSandboxApp() },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("menu_install_sandbox_button")
@@ -165,99 +186,89 @@ fun MenuBottomSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(42.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.InstallMobile,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
+                    Icon(
+                        Icons.Default.AddModerator,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isStartPage) "Install a Web App" else "Isolate as Sandboxed App",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = if (isStartPage) {
-                                "Run any website full-screen in its own isolated PID"
-                            } else {
-                                "Isolate ${currentTitle.take(24).ifBlank { "this site" }} with separate memory & storage"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Text(
+                        text = if (isStartPage) "Isolate a web app" else "Isolate this site in its own PID",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            // Page tools strip (Find, Reader, PDF, Share) when viewing a web page
+            if (!isStartPage) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactToolButton(Icons.Default.FindInPage, "Find", "menu_find_button", Modifier.weight(1f)) {
+                        onDismiss(); onFindInPage()
+                    }
+                    CompactToolButton(Icons.AutoMirrored.Filled.Article, "Reader", "menu_reader_button", Modifier.weight(1f)) {
+                        onDismiss(); onOpenReaderMode()
+                    }
+                    CompactToolButton(Icons.Default.PictureAsPdf, "PDF", "menu_pdf_button", Modifier.weight(1f)) {
+                        onDismiss(); onSaveAsPdf()
+                    }
+                    CompactToolButton(Icons.Default.Share, "Share", "menu_share_button", Modifier.weight(1f)) {
+                        onDismiss(); onSharePage()
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            // Flat hairline quick toggles
+            Column {
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                SheetToggleRow("HTTPS-only", if (httpsOnlyMode) "strict" else "off", httpsOnlyMode, "menu_https_toggle", onToggleHttpsOnly)
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                SheetToggleRow("Ad & tracker filter", if (adBlockActive) "$blockedCount blocked" else "paused", adBlockActive, "menu_adblock_toggle", onToggleAdBlock)
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                SheetToggleRow("Desktop layout", if (isDesktopMode) "on" else "mobile", isDesktopMode, "menu_desktop_toggle", onToggleDesktopMode)
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-            MenuItemRow(
-                icon = Icons.Default.Apps,
-                title = "Apps Manager",
-                subtitle = if (sandboxAppCount == 0) "Organize, pin & isolate web apps" else "Manage $sandboxAppCount isolated web apps",
-                tag = "menu_open_drawer",
-                onClick = { onDismiss(); onOpenSandboxedApps() }
-            )
-
-            MenuItemRow(
-                icon = Icons.Default.Shield,
-                iconTint = if (vpnActive) ShieldGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                title = if (vpnActive) "VPN Connected" else "VPN, DNS & Themes",
-                subtitle = if (vpnActive) "OS VPN transport active" else "Sorta Sage palette, DoH & VPN handoff",
-                tag = "menu_vpn_row",
-                onClick = { onDismiss(); onOpenSettings() }
-            )
-
-            MenuItemRow(
-                icon = Icons.Default.Https,
-                title = "HTTPS-Only Mode",
-                subtitle = if (httpsOnlyMode) "Auto-upgrade insecure links to HTTPS" else "Allow plain HTTP connections",
-                trailingToggle = httpsOnlyMode,
-                tag = "menu_https_toggle",
-                onToggle = onToggleHttpsOnly,
-                onClick = onToggleHttpsOnly
-            )
-
-            MenuItemRow(
-                icon = Icons.Default.Block,
-                title = "Ad & Tracker Blocker",
-                subtitle = if (adBlockActive) "Active · $blockedCount blocked this session" else "Paused",
-                trailingToggle = adBlockActive,
-                tag = "menu_adblock_toggle",
-                onToggle = onToggleAdBlock,
-                onClick = onToggleAdBlock
-            )
-
-            MenuItemRow(
-                icon = Icons.Default.DesktopMac,
-                title = "Desktop Site Mode",
-                subtitle = if (isDesktopMode) "Desktop layout enabled" else "Mobile layout",
-                trailingToggle = isDesktopMode,
-                tag = "menu_desktop_toggle",
-                onToggle = onToggleDesktopMode,
-                onClick = onToggleDesktopMode
-            )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SheetFooterLink(Icons.Default.FolderOpen, "Files & docs", "menu_files", Modifier.weight(1f)) {
+                        onDismiss(); onOpenDocumentViewer()
+                    }
+                    SheetFooterLink(Icons.Default.Bookmark, "Saved", "menu_saved", Modifier.weight(1f)) {
+                        onDismiss(); onOpenBookmarksHistory()
+                    }
+                    SheetFooterLink(
+                        Icons.Default.Settings,
+                        if (vpnActive) "VPN on" else "Settings",
+                        "menu_settings",
+                        Modifier.weight(1f)
+                    ) { onDismiss(); onOpenSettings() }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun HeaderIconButton(
+private fun SheetIconAction(
     icon: ImageVector,
     description: String,
     enabled: Boolean = true,
@@ -265,100 +276,139 @@ private fun HeaderIconButton(
     tag: String = "",
     onClick: () -> Unit
 ) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .let { if (tag.isNotEmpty()) it.testTag(tag) else it },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = (tint ?: MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.3f),
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun ActionTile(
+    icon: ImageVector,
+    title: String,
+    meta: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    accent: Color? = null,
+    onClick: () -> Unit
+) {
     Surface(
         onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = if (tag.isNotEmpty()) Modifier.testTag(tag) else Modifier
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.testTag(tag)
     ) {
-        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             Icon(
                 imageVector = icon,
-                contentDescription = description,
-                tint = (tint ?: MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.35f),
-                modifier = Modifier.size(20.dp)
+                contentDescription = null,
+                tint = accent ?: MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(text = title, style = MaterialTheme.typography.labelLarge)
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
 
 @Composable
-private fun MenuQuickAction(
-    icon: ImageVector,
-    label: String,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-            .testTag(tag)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-            modifier = Modifier.size(52.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-@Composable
-private fun MenuItemRow(
-    icon: ImageVector,
+private fun SheetToggleRow(
     title: String,
-    subtitle: String,
-    iconTint: Color? = null,
-    trailingToggle: Boolean? = null,
-    tag: String = "",
-    onToggle: (() -> Unit)? = null,
-    onClick: () -> Unit
+    meta: String,
+    checked: Boolean,
+    tag: String,
+    onToggle: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 4.dp)
-            .let { if (tag.isNotEmpty()) it.testTag(tag) else it },
+            .clickable(onClick = onToggle)
+            .padding(vertical = 8.dp)
+            .testTag(tag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = iconTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp)
+        Text(text = title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(
+            text = meta,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 10.dp)
         )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (trailingToggle != null && onToggle != null) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = trailingToggle,
-                onCheckedChange = { onToggle() }
-            )
+        Switch(checked = checked, onCheckedChange = { onToggle() })
+    }
+}
+
+@Composable
+private fun SheetFooterLink(
+    icon: ImageVector,
+    label: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun CompactToolButton(
+    icon: ImageVector,
+    label: String,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = modifier.height(56.dp).testTag(tag)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        ) {
+            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
         }
     }
 }

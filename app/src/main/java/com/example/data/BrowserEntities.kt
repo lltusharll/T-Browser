@@ -30,7 +30,7 @@ data class SandboxedAppEntity(
     val url: String,
     val originHost: String = "",
     val iconEmoji: String = "🌐",
-    val iconColorHex: String = "#0F766E",
+    val iconColorHex: String = "#6B8260",
     val iconPath: String? = null,
     val processSlot: Int = OVERFLOW_SLOT,
     val profileKey: String = "",
@@ -41,6 +41,29 @@ data class SandboxedAppEntity(
     val allowCamera: Boolean = false,
     val allowMicrophone: Boolean = false,
     val allowLocation: Boolean = false,
+    // Chrome-style per-app Site Settings (v3)
+    val allowFileUploads: Boolean = true,
+    val allowJs: Boolean = true,
+    val allowPopups: Boolean = false,
+    val allowThirdPartyCookies: Boolean = false,
+    val loadImages: Boolean = true,
+    val autoPlayMedia: Boolean = false,
+    val textZoomPercent: Int = 100,
+    // Security preset, per-app theme & display mode (v4)
+    val securityLevel: String = "INHERIT",
+    val themeModeOverride: String = "INHERIT",
+    val blockScreenshots: Boolean = false,
+    val immersiveFullscreen: Boolean = false,
+    // Biometric lock, auto-wipe privacy, custom UA & userscripts (v5)
+    val biometricLockEnabled: Boolean = false,
+    val autoWipeOnClose: Boolean = false,
+    val customUserAgent: String = "",
+    val userScript: String = "",
+    val userCss: String = "",
+    val userScriptEnabled: Boolean = true,
+    // Per-app DNS & VPN overrides (v6)
+    val dnsOverride: String = "INHERIT",
+    val vpnPolicy: String = "INHERIT",
     val needsWipe: Boolean = false,
     val lastUsedTimestamp: Long = System.currentTimeMillis(),
     val timestamp: Long = System.currentTimeMillis()
@@ -48,6 +71,7 @@ data class SandboxedAppEntity(
     companion object {
         const val DEDICATED_SLOT_COUNT = 10
         const val OVERFLOW_SLOT = -1
+        const val SECRET_SLOT = -2
     }
 
     val isDedicatedProcess: Boolean

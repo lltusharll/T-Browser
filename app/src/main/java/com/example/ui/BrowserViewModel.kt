@@ -1,11 +1,14 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AdBlocker
+import com.example.core.AppBackupManager
+import com.example.core.AppLinkRouter
 import com.example.core.DohProbeResult
 import com.example.core.DohResolver
 import com.example.core.KnownVpnApp
@@ -15,14 +18,23 @@ import com.example.core.PwaMetadata
 import com.example.core.SandboxLauncher
 import com.example.core.SearchEngine
 import com.example.core.SecurityGuard
+import com.example.core.SecurityLevel
+import com.example.core.SiteSecurityConfig
 import com.example.core.UrlFormatter
 import com.example.data.BookmarkEntity
 import com.example.data.BrowserDatabase
 import com.example.data.BrowserRepository
 import com.example.data.HistoryEntity
 import com.example.data.SandboxedAppEntity
+import com.example.ui.components.InstallSandboxRequest
 import com.example.ui.theme.AccentPalette
+import com.example.ui.theme.CuratedPalette
+import com.example.ui.theme.SagaSagePrimaryHex
+import com.example.ui.theme.SagaSageSecondaryHex
+import com.example.ui.theme.ThemeConfig
 import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.ThemeSurfaceStyle
+import com.example.ui.theme.normalizeHex
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +42,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -70,14 +83,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _httpsOnlyMode = MutableStateFlow(true)
     val httpsOnlyMode: StateFlow<Boolean> = _httpsOnlyMode.asStateFlow()
 
+    private val _defaultSecurityLevel = MutableStateFlow(SecurityLevel.BALANCED)
+    val defaultSecurityLevel: StateFlow<SecurityLevel> = _defaultSecurityLevel.asStateFlow()
+
     private val _blockedCount = MutableStateFlow(0)
     val blockedCount: StateFlow<Int> = _blockedCount.asStateFlow()
 
-    private val _themeMode = MutableStateFlow(ThemeMode.AMOLED_DARK)
+    private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
 
     private val _accentPalette = MutableStateFlow(AccentPalette.SAGE)
     val accentPalette: StateFlow<AccentPalette> = _accentPalette.asStateFlow()
+
+    private val _themeConfig = MutableStateFlow(ThemeConfig())
+    val themeConfig: StateFlow<ThemeConfig> = _themeConfig.asStateFlow()
 
     private val _forceDarkWeb = MutableStateFlow(true)
     val forceDarkWeb: StateFlow<Boolean> = _forceDarkWeb.asStateFlow()
@@ -91,8 +110,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _defaultSearchEngine = MutableStateFlow(SearchEngine.GOOGLE)
     val defaultSearchEngine: StateFlow<SearchEngine> = _defaultSearchEngine.asStateFlow()
 
+    private val _autoRouteIsolatedLinks = MutableStateFlow(true)
+    val autoRouteIsolatedLinks: StateFlow<Boolean> = _autoRouteIsolatedLinks.asStateFlow()
+
     private val _selectedDohResolverId = MutableStateFlow(NetworkPrivacyManager.resolvers.first().id)
     val selectedDohResolverId: StateFlow<String> = _selectedDohResolverId.asStateFlow()
+
+    private val _dnsEnabled = MutableStateFlow(true)
+    val dnsEnabled: StateFlow<Boolean> = _dnsEnabled.asStateFlow()
+
+    private val _vpnEnabled = MutableStateFlow(true)
+    val vpnEnabled: StateFlow<Boolean> = _vpnEnabled.asStateFlow()
 
     private val _dohProbeResult = MutableStateFlow<DohProbeResult?>(null)
     val dohProbeResult: StateFlow<DohProbeResult?> = _dohProbeResult.asStateFlow()
@@ -134,13 +162,39 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _adBlockEnabled.value = repository.getSetting("ad_block", "true").toBoolean()
             _httpsOnlyMode.value = repository.getSetting("https_only", "true").toBoolean()
-            _themeMode.value = ThemeMode.fromValue(repository.getSetting("theme_mode", ThemeMode.AMOLED_DARK.name))
-            _accentPalette.value = AccentPalette.fromValue(repository.getSetting("accent_palette", AccentPalette.SAGE.name))
+            _defaultSecurityLevel.value = SecurityLevel.fromId(repository.getSetting("default_security_level", SecurityLevel.BALANCED.id))
+            val loadedMode = ThemeMode.fromValue(repository.getSetting("theme_mode", ThemeMode.SYSTEM.name))
+            val loadedPaletteLegacy = AccentPalette.fromValue(repository.getSetting("accent_palette", AccentPalette.SAGE.name))
+            val defaultCurated = loadedPaletteLegacy.toCurated()
+            val loadedPrimary = normalizeHex(repository.getSetting("theme_primary_hex", defaultCurated.primaryHex), SagaSagePrimaryHex)
+            val loadedSecondary = normalizeHex(repository.getSetting("theme_secondary_hex", defaultCurated.secondaryHex), SagaSageSecondaryHex)
+            val loadedSurface = ThemeSurfaceStyle.fromValue(repository.getSetting("theme_surface_style", ThemeSurfaceStyle.SOLID.name))
+            val loadedTint = repository.getSetting("theme_tint_bg", "true").toBoolean()
+            val loadedAmoled = repository.getSetting("theme_amoled_black", (loadedMode == ThemeMode.AMOLED_DARK).toString()).toBoolean()
+
+            _themeMode.value = loadedMode
+            _accentPalette.value = loadedPaletteLegacy
+            _themeConfig.value = ThemeConfig(
+                themeMode = if (loadedMode == ThemeMode.AMOLED_DARK) ThemeMode.DARK else loadedMode,
+                surfaceStyle = loadedSurface,
+                primaryHex = loadedPrimary,
+                secondaryHex = loadedSecondary,
+                tintBackground = loadedTint,
+                amoledBlack = loadedAmoled
+            )
             _forceDarkWeb.value = repository.getSetting("dark_mode", "true").toBoolean()
             _desktopModeEnabled.value = repository.getSetting("desktop_mode", "false").toBoolean()
             _softwareRendering.value = repository.getSetting("software_rendering", "false").toBoolean()
             _defaultSearchEngine.value = SearchEngine.fromName(repository.getSetting("search_engine", "Google"))
+            _autoRouteIsolatedLinks.value = repository.getSetting("auto_route_isolated_links", "true").toBoolean()
             _selectedDohResolverId.value = repository.getSetting("doh_resolver_id", NetworkPrivacyManager.resolvers.first().id)
+            val dnsOn = repository.getSetting("dns_enabled", "true").toBoolean()
+            val vpnOn = repository.getSetting("vpn_enabled", "true").toBoolean()
+            _dnsEnabled.value = dnsOn
+            _vpnEnabled.value = vpnOn
+            if (!vpnOn) {
+                networkPrivacyManager.stopMonitoring()
+            }
         }
     }
 
@@ -154,6 +208,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun refreshVpnApps() {
         _knownVpnApps.value = networkPrivacyManager.getKnownVpnApps()
+    }
+
+    fun resetToFreshTab() {
+        val fresh = TabItem(url = SecurityGuard.START_PAGE_URL, title = "Start Page")
+        _tabs.value = listOf(fresh)
+        _activeTabId.value = fresh.id
+        _currentScreen.value = AppScreen.BROWSER
     }
 
     fun openStartPageInActiveTab() {
@@ -192,6 +253,39 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _currentScreen.value = AppScreen.BROWSER
     }
 
+    /**
+     * Routes incoming external HTTP(S) links into a matching isolated container when enabled,
+     * falling back cleanly to a normal browser tab if no isolated app owns the domain.
+     */
+    fun handleIncomingExternalUrl(url: String, context: Context) {
+        viewModelScope.launch {
+            val enabled = repository.getSetting("auto_route_isolated_links", "true").toBoolean()
+            _autoRouteIsolatedLinks.value = enabled
+            val httpsOnly = repository.getSetting("https_only", "true").toBoolean()
+            val safeTarget = if (httpsOnly) SecurityGuard.upgradeToHttps(url) else url
+            if (enabled) {
+                val apps = sandboxedApps.first()
+                val match = AppLinkRouter.findMatchingApp(safeTarget, apps)
+                if (match != null) {
+                    repository.touchSandboxedApp(match.id)
+                    val launched = SandboxLauncher.launch(
+                        context = context,
+                        app = match,
+                        forceSoftwareRendering = _softwareRendering.value,
+                        overrideUrl = safeTarget,
+                        mainDnsEnabled = _dnsEnabled.value,
+                        mainVpnEnabled = _vpnEnabled.value
+                    )
+                    if (launched) {
+                        _toastMessages.tryEmit("Opening in ${match.name}")
+                        return@launch
+                    }
+                }
+            }
+            openNewTab(safeTarget)
+        }
+    }
+
     fun closeTab(tabId: String) {
         val currentTabs = _tabs.value
         if (currentTabs.size <= 1) {
@@ -212,6 +306,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun setActiveTab(tabId: String) {
         _activeTabId.value = tabId
         _currentScreen.value = AppScreen.BROWSER
+    }
+
+    fun switchTabRelative(delta: Int) {
+        val currentTabs = _tabs.value
+        if (currentTabs.size <= 1) return
+        val currentIndex = currentTabs.indexOfFirst { it.id == _activeTabId.value }.coerceAtLeast(0)
+        val nextIndex = (currentIndex + delta).mod(currentTabs.size)
+        _activeTabId.value = currentTabs[nextIndex].id
     }
 
     fun navigateActiveTab(input: String) {
@@ -329,55 +431,113 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun installOrUpdateSandboxedApp(
-        name: String,
-        url: String,
-        iconEmoji: String,
-        iconColorHex: String,
-        iconPath: String?,
-        adBlock: Boolean,
-        desktopModeDefault: Boolean,
-        originLockEnabled: Boolean,
-        allowCamera: Boolean,
-        allowMicrophone: Boolean,
-        allowLocation: Boolean,
-        pinToHomeScreen: Boolean,
-        allCurrentApps: List<SandboxedAppEntity>
+        req: InstallSandboxRequest,
+        allCurrentApps: List<SandboxedAppEntity>,
+        activityContext: Context? = null
     ) {
         viewModelScope.launch {
-            val normalizedUrl = if (_httpsOnlyMode.value) SecurityGuard.upgradeToHttps(url) else url
+            val normalizedUrl = if (_httpsOnlyMode.value) SecurityGuard.upgradeToHttps(req.url) else req.url
+            val existing = allCurrentApps.firstOrNull { it.url == UrlFormatter.normalizeAppUrl(normalizedUrl) }
+            val preset = SiteSecurityConfig.forLevel(SecurityLevel.fromId(req.securityLevel))
             val saved = repository.saveSandboxedApp(
-                name = name,
+                name = req.name,
                 url = normalizedUrl,
-                iconEmoji = iconEmoji,
-                iconColorHex = iconColorHex,
-                iconPath = iconPath,
-                adBlock = adBlock,
-                desktopModeDefault = desktopModeDefault,
-                originLockEnabled = originLockEnabled,
-                allowCamera = allowCamera,
-                allowMicrophone = allowMicrophone,
-                allowLocation = allowLocation
+                iconEmoji = req.emoji,
+                iconColorHex = req.colorHex,
+                iconPath = req.iconPath,
+                adBlock = req.adBlock,
+                desktopModeDefault = req.desktopDefault,
+                originLockEnabled = req.originLock,
+                allowCamera = req.allowCam,
+                allowMicrophone = req.allowMic,
+                allowLocation = req.allowLoc,
+                allowFileUploads = req.allowFiles,
+                allowJs = existing?.allowJs ?: preset.allowJs,
+                allowPopups = existing?.allowPopups ?: preset.allowPopups,
+                allowThirdPartyCookies = existing?.allowThirdPartyCookies ?: preset.allowThirdPartyCookies,
+                loadImages = existing?.loadImages ?: preset.loadImages,
+                autoPlayMedia = existing?.autoPlayMedia ?: preset.autoPlayMedia,
+                textZoomPercent = existing?.textZoomPercent ?: 100,
+                securityLevel = req.securityLevel,
+                themeModeOverride = req.themeModeOverride,
+                blockScreenshots = req.blockScreenshots,
+                immersiveFullscreen = req.immersiveFullscreen,
+                biometricLockEnabled = req.biometricLockEnabled,
+                autoWipeOnClose = req.autoWipeOnClose,
+                customUserAgent = existing?.customUserAgent ?: "",
+                userScript = existing?.userScript ?: "",
+                userCss = existing?.userCss ?: "",
+                userScriptEnabled = existing?.userScriptEnabled ?: true,
+                dnsOverride = req.dnsOverride,
+                vpnPolicy = req.vpnPolicy
             )
             val updatedList = (allCurrentApps.filterNot { it.id == saved.id } + saved)
             SandboxLauncher.syncDynamicShortcuts(getApplication(), updatedList, _softwareRendering.value)
 
-            if (pinToHomeScreen) {
-                val requested = SandboxLauncher.requestPinShortcut(getApplication(), saved, _softwareRendering.value)
-                _toastMessages.tryEmit(
-                    if (requested) "Installed '${saved.name}' — pinned & added to Apps Manager"
-                    else "Installed '${saved.name}' in Apps Manager"
-                )
+            if (req.pinToHome) {
+                SandboxLauncher.requestPinShortcut(getApplication(), saved, _softwareRendering.value)
+            }
+
+            if (req.copyCurrentCookiesOnce && existing == null) {
+                val hostCookies = runCatching { CookieManager.getInstance().getCookie(normalizedUrl) }.getOrNull()
+                if (!hostCookies.isNullOrBlank()) {
+                    SandboxLauncher.launch(
+                        context = activityContext ?: getApplication(),
+                        app = saved,
+                        forceSoftwareRendering = _softwareRendering.value,
+                        seedCookies = hostCookies,
+                        mainDnsEnabled = _dnsEnabled.value,
+                        mainVpnEnabled = _vpnEnabled.value
+                    )
+                    _toastMessages.tryEmit("Isolated '${saved.name}' with one-time login handoff")
+                } else {
+                    _toastMessages.tryEmit("Installed '${saved.name}' (no active login cookies found for this domain)")
+                }
+            } else if (req.pinToHome) {
+                _toastMessages.tryEmit("Installed '${saved.name}' & pinned to home")
             } else {
-                _toastMessages.tryEmit("Saved '${saved.name}' rules")
+                _toastMessages.tryEmit("Saved '${saved.name}' settings")
             }
         }
     }
 
-    fun launchSandboxedApp(app: SandboxedAppEntity) {
+    fun launchSandboxedApp(app: SandboxedAppEntity, activityContext: Context? = null) {
         viewModelScope.launch {
             repository.touchSandboxedApp(app.id)
         }
-        SandboxLauncher.launch(getApplication(), app, _softwareRendering.value)
+        val launched = SandboxLauncher.launch(
+            context = activityContext ?: getApplication(),
+            app = app,
+            forceSoftwareRendering = _softwareRendering.value,
+            mainDnsEnabled = _dnsEnabled.value,
+            mainVpnEnabled = _vpnEnabled.value
+        )
+        if (!launched) {
+            _toastMessages.tryEmit("Couldn't launch '${app.name}'")
+        }
+    }
+
+    fun launchSecretSession(
+        urlOrQuery: String,
+        title: String = "Secret Session",
+        activityContext: Context? = null
+    ) {
+        val raw = if (urlOrQuery.isBlank() || SecurityGuard.isStartPage(urlOrQuery)) {
+            "https://duckduckgo.com"
+        } else {
+            UrlFormatter.formatUrlOrSearch(urlOrQuery, SearchEngine.DUCKDUCKGO)
+        }
+        val targetUrl = if (_httpsOnlyMode.value) SecurityGuard.upgradeToHttps(raw) else raw
+        val resolvedTitle = title.ifBlank { UrlFormatter.displayHost(targetUrl) }
+        val launched = SandboxLauncher.launchSecret(
+            context = activityContext ?: getApplication(),
+            url = targetUrl,
+            title = resolvedTitle,
+            forceSoftwareRendering = _softwareRendering.value
+        )
+        if (!launched) {
+            _toastMessages.tryEmit("Couldn't open Secret Window")
+        }
     }
 
     fun pinSandboxedApp(app: SandboxedAppEntity) {
@@ -422,6 +582,61 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun exportSandboxedAppsBackup(apps: List<SandboxedAppEntity>): String {
+        return AppBackupManager.exportToJson(apps)
+    }
+
+    fun importSandboxedAppsBackup(jsonText: String) {
+        viewModelScope.launch {
+            val parsed = AppBackupManager.importFromJson(jsonText)
+            parsed.onFailure {
+                _toastMessages.tryEmit("Invalid backup file")
+                return@launch
+            }
+            val items = parsed.getOrDefault(emptyList())
+            if (items.isEmpty()) {
+                _toastMessages.tryEmit("No isolated apps found in backup")
+                return@launch
+            }
+            items.forEach { item ->
+                repository.saveSandboxedApp(
+                    name = item.name,
+                    url = item.url,
+                    iconEmoji = item.emoji,
+                    iconColorHex = item.colorHex,
+                    adBlock = item.adBlock,
+                    desktopModeDefault = item.desktopModeDefault,
+                    originLockEnabled = item.originLockEnabled,
+                    allowCamera = item.allowCamera,
+                    allowMicrophone = item.allowMicrophone,
+                    allowLocation = item.allowLocation,
+                    allowFileUploads = item.allowFileUploads,
+                    allowJs = item.allowJs,
+                    allowPopups = item.allowPopups,
+                    allowThirdPartyCookies = item.allowThirdPartyCookies,
+                    loadImages = item.loadImages,
+                    autoPlayMedia = item.autoPlayMedia,
+                    textZoomPercent = item.textZoomPercent,
+                    securityLevel = item.securityLevel,
+                    themeModeOverride = item.themeModeOverride,
+                    blockScreenshots = item.blockScreenshots,
+                    immersiveFullscreen = item.immersiveFullscreen,
+                    biometricLockEnabled = item.biometricLockEnabled,
+                    autoWipeOnClose = item.autoWipeOnClose,
+                    customUserAgent = item.customUserAgent,
+                    userScript = item.userScript,
+                    userCss = item.userCss,
+                    userScriptEnabled = item.userScriptEnabled,
+                    dnsOverride = item.dnsOverride,
+                    vpnPolicy = item.vpnPolicy
+                )
+            }
+            val updated = sandboxedApps.first()
+            SandboxLauncher.syncDynamicShortcuts(getApplication(), updated, _softwareRendering.value)
+            _toastMessages.tryEmit("Restored ${items.size} isolated app(s)")
+        }
+    }
+
     // Settings
     fun setAdBlock(enabled: Boolean) {
         _adBlockEnabled.value = enabled
@@ -433,14 +648,88 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setSetting("https_only", enabled.toString()) }
     }
 
+    fun setDefaultSecurityLevel(level: SecurityLevel) {
+        _defaultSecurityLevel.value = level
+        viewModelScope.launch { repository.setSetting("default_security_level", level.id) }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
-        _themeMode.value = mode
-        viewModelScope.launch { repository.setSetting("theme_mode", mode.name) }
+        val normalized = if (mode == ThemeMode.AMOLED_DARK) ThemeMode.DARK else mode
+        val amoled = if (mode == ThemeMode.AMOLED_DARK) true else _themeConfig.value.amoledBlack
+        _themeMode.value = normalized
+        _themeConfig.value = _themeConfig.value.copy(themeMode = normalized, amoledBlack = amoled)
+        viewModelScope.launch {
+            repository.setSetting("theme_mode", normalized.name)
+            repository.setSetting("theme_amoled_black", amoled.toString())
+        }
     }
 
     fun setAccentPalette(palette: AccentPalette) {
+        val curated = palette.toCurated()
         _accentPalette.value = palette
-        viewModelScope.launch { repository.setSetting("accent_palette", palette.name) }
+        _themeConfig.value = _themeConfig.value.copy(
+            primaryHex = curated.primaryHex,
+            secondaryHex = curated.secondaryHex
+        )
+        viewModelScope.launch {
+            repository.setSetting("accent_palette", palette.name)
+            repository.setSetting("theme_primary_hex", curated.primaryHex)
+            repository.setSetting("theme_secondary_hex", curated.secondaryHex)
+        }
+    }
+
+    fun setCuratedPalette(palette: CuratedPalette) {
+        _themeConfig.value = _themeConfig.value.copy(
+            primaryHex = palette.primaryHex,
+            secondaryHex = palette.secondaryHex
+        )
+        viewModelScope.launch {
+            repository.setSetting("theme_primary_hex", palette.primaryHex)
+            repository.setSetting("theme_secondary_hex", palette.secondaryHex)
+        }
+    }
+
+    fun setSurfaceStyle(style: ThemeSurfaceStyle) {
+        _themeConfig.value = _themeConfig.value.copy(surfaceStyle = style)
+        viewModelScope.launch { repository.setSetting("theme_surface_style", style.name) }
+    }
+
+    fun setPrimaryHex(hex: String) {
+        val normalized = normalizeHex(hex, SagaSagePrimaryHex)
+        _themeConfig.value = _themeConfig.value.copy(primaryHex = normalized)
+        viewModelScope.launch { repository.setSetting("theme_primary_hex", normalized) }
+    }
+
+    fun setSecondaryHex(hex: String) {
+        val normalized = normalizeHex(hex, SagaSageSecondaryHex)
+        _themeConfig.value = _themeConfig.value.copy(secondaryHex = normalized)
+        viewModelScope.launch { repository.setSetting("theme_secondary_hex", normalized) }
+    }
+
+    fun setTintBackground(enabled: Boolean) {
+        _themeConfig.value = _themeConfig.value.copy(tintBackground = enabled)
+        viewModelScope.launch { repository.setSetting("theme_tint_bg", enabled.toString()) }
+    }
+
+    fun setAmoledBlack(enabled: Boolean) {
+        _themeConfig.value = _themeConfig.value.copy(amoledBlack = enabled)
+        viewModelScope.launch { repository.setSetting("theme_amoled_black", enabled.toString()) }
+    }
+
+    fun resetThemeStudio() {
+        val defaults = ThemeConfig()
+        _themeMode.value = defaults.themeMode
+        _accentPalette.value = AccentPalette.SAGE
+        _themeConfig.value = defaults
+        viewModelScope.launch {
+            repository.setSetting("theme_mode", defaults.themeMode.name)
+            repository.setSetting("theme_surface_style", defaults.surfaceStyle.name)
+            repository.setSetting("theme_primary_hex", defaults.primaryHex)
+            repository.setSetting("theme_secondary_hex", defaults.secondaryHex)
+            repository.setSetting("theme_tint_bg", defaults.tintBackground.toString())
+            repository.setSetting("theme_amoled_black", defaults.amoledBlack.toString())
+            repository.setSetting("accent_palette", AccentPalette.SAGE.name)
+        }
     }
 
     fun setForceDarkWeb(enabled: Boolean) {
@@ -463,6 +752,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.setSetting("search_engine", engine.displayName) }
     }
 
+    fun setAutoRouteIsolatedLinks(enabled: Boolean) {
+        _autoRouteIsolatedLinks.value = enabled
+        viewModelScope.launch { repository.setSetting("auto_route_isolated_links", enabled.toString()) }
+    }
+
+    fun setDnsEnabled(enabled: Boolean) {
+        _dnsEnabled.value = enabled
+        if (!enabled) _dohProbeResult.value = null
+        viewModelScope.launch { repository.setSetting("dns_enabled", enabled.toString()) }
+    }
+
+    fun setVpnEnabled(enabled: Boolean) {
+        _vpnEnabled.value = enabled
+        if (enabled) {
+            networkPrivacyManager.startMonitoring()
+            networkPrivacyManager.refreshVpnStatus()
+        } else {
+            networkPrivacyManager.stopMonitoring()
+        }
+        viewModelScope.launch { repository.setSetting("vpn_enabled", enabled.toString()) }
+    }
+
     fun setDohResolver(resolver: DohResolver) {
         _selectedDohResolverId.value = resolver.id
         _dohProbeResult.value = null
@@ -470,6 +781,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun runDohProbe() {
+        if (!_dnsEnabled.value) {
+            _toastMessages.tryEmit("Encrypted DNS (DoH) is disabled in Settings")
+            return
+        }
         val resolver = NetworkPrivacyManager.getResolverById(_selectedDohResolverId.value)
         viewModelScope.launch {
             _isProbingDoh.value = true

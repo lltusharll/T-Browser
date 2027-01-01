@@ -28,26 +28,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material.icons.filled.DesktopMac
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Https
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,63 +58,76 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.core.DohProbeResult
 import com.example.core.DohResolver
 import com.example.core.KnownVpnApp
 import com.example.core.NetworkPrivacyManager
 import com.example.core.SearchEngine
-import com.example.ui.theme.AccentPalette
+import com.example.core.SecurityLevel
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ShieldGreen
-import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.SpaceGroteskFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     adBlockEnabled: Boolean,
     httpsOnlyMode: Boolean,
+    defaultSecurityLevel: SecurityLevel,
     blockedCount: Int,
+    vpnEnabled: Boolean,
     isVpnActive: Boolean,
     knownVpnApps: List<KnownVpnApp>,
+    dnsEnabled: Boolean,
     selectedDohResolverId: String,
     dohProbeResult: DohProbeResult?,
     isProbingDoh: Boolean,
-    themeMode: ThemeMode,
-    accentPalette: AccentPalette,
     forceDarkWeb: Boolean,
     desktopModeEnabled: Boolean,
     softwareRendering: Boolean,
     defaultSearchEngine: SearchEngine,
+    autoRouteIsolatedLinks: Boolean,
     onToggleAdBlock: (Boolean) -> Unit,
     onToggleHttpsOnly: (Boolean) -> Unit,
+    onSelectDefaultSecurityLevel: (SecurityLevel) -> Unit,
+    onToggleVpnEnabled: (Boolean) -> Unit,
+    onToggleDnsEnabled: (Boolean) -> Unit,
     onSelectDohResolver: (DohResolver) -> Unit,
     onRunDohProbe: () -> Unit,
     onLaunchVpnApp: (String) -> Boolean,
     onOpenVpnSettings: () -> Unit,
     onOpenPrivateDnsSettings: () -> Unit,
-    onSelectThemeMode: (ThemeMode) -> Unit,
-    onSelectAccentPalette: (AccentPalette) -> Unit,
     onToggleForceDarkWeb: (Boolean) -> Unit,
     onToggleDesktopMode: (Boolean) -> Unit,
     onToggleSoftwareRendering: (Boolean) -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
+    onToggleAutoRouteIsolatedLinks: (Boolean) -> Unit,
+    onExportAppsBackup: () -> Unit,
+    onImportAppsBackup: () -> Unit,
     onClearAllData: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     var showClearDataDialog by remember { mutableStateOf(false) }
     val selectedResolver = NetworkPrivacyManager.getResolverById(selectedDohResolverId)
-    val isDarkPreview = themeMode != ThemeMode.LIGHT
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings & Themes", style = MaterialTheme.typography.titleLarge) },
+                title = {
+                    Text(
+                        text = "settings",
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 22.sp,
+                        letterSpacing = (-0.6).sp
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -145,426 +148,339 @@ fun SettingsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 600.dp),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .widthIn(max = 580.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp)
             ) {
-                // === SECTION: THEMES & COLOR PALETTE ===
-                item { SectionHeader("Color Palette & Surface") }
-
+                // === NETWORK & PRIVACY ===
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GroupTitle(
+                            title = "Privacy & network",
+                            subtitle = when {
+                                !vpnEnabled -> "vpn off · ${if (dnsEnabled) "dns on" else "dns off"}"
+                                isVpnActive -> "os vpn active"
+                                else -> "no vpn tunnel"
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlatSwitchRow(
+                            title = "HTTPS-Only Mode",
+                            subtitle = "Upgrade plain HTTP links before connecting",
+                            checked = httpsOnlyMode,
+                            tag = "setting_https_only",
+                            onCheckedChange = onToggleHttpsOnly
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        FlatSwitchRow(
+                            title = "Ad & Tracker Blocker",
+                            subtitle = if (adBlockEnabled) "$blockedCount blocked this session" else "Paused",
+                            checked = adBlockEnabled,
+                            tag = "setting_adblock",
+                            onCheckedChange = onToggleAdBlock
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column {
-                                    Text("Accent Color", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        accentPalette.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                AccentPalette.entries.forEach { palette ->
-                                    val selected = accentPalette == palette
-                                    val swatchColor = if (isDarkPreview) palette.swatchDark else palette.swatchLight
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable { onSelectAccentPalette(palette) }
-                                            .padding(horizontal = 6.dp, vertical = 6.dp)
-                                            .testTag("palette_${palette.name.lowercase()}")
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.Transparent,
-                                            border = BorderStroke(
-                                                width = if (selected) 2.5.dp else 1.dp,
-                                                color = if (selected) swatchColor else MaterialTheme.colorScheme.outlineVariant
-                                            ),
-                                            modifier = Modifier.size(48.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(4.dp)
-                                                    .clip(CircleShape)
-                                                    .background(swatchColor),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                if (selected) {
-                                                    Icon(
-                                                        Icons.Default.Check,
-                                                        contentDescription = "Selected",
-                                                        tint = if (isDarkPreview) Color(0xFF121612) else Color.White,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = palette.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                ThemeMode.entries.forEach { mode ->
-                                    FilterChip(
-                                        selected = themeMode == mode,
-                                        onClick = { onSelectThemeMode(mode) },
-                                        label = { Text(mode.label) },
-                                        modifier = Modifier.testTag("theme_chip_${mode.name.lowercase()}")
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // === SECTION: PRIVACY & SECURITY ===
-                item { SectionHeader("Privacy & Security") }
-                item {
-                    SettingCardSwitch(
-                        icon = Icons.Default.Https,
-                        title = "HTTPS-Only Mode",
-                        subtitle = "Automatically upgrade plain HTTP links to encrypted HTTPS",
-                        checked = httpsOnlyMode,
-                        tag = "setting_https_only",
-                        onCheckedChange = onToggleHttpsOnly
-                    )
-                }
-                item {
-                    SettingCardSwitch(
-                        icon = Icons.Default.Block,
-                        title = "Ad & Tracker Blocker",
-                        subtitle = if (adBlockEnabled) "Domain-level blocking active ($blockedCount blocked this session)" else "Disabled",
-                        checked = adBlockEnabled,
-                        tag = "setting_adblock",
-                        onCheckedChange = onToggleAdBlock
-                    )
-                }
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = ShieldGreen, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("Always-On Safeguards", style = MaterialTheme.typography.titleSmall)
-                            }
+                            Text("Default isolated app security", style = MaterialTheme.typography.bodyLarge)
+                            SegmentedOptionRow(
+                                options = SecurityLevel.entries.map { it.label },
+                                selectedIndex = SecurityLevel.entries.indexOf(defaultSecurityLevel),
+                                tagPrefix = "default_sec_",
+                                tagKeys = SecurityLevel.entries.map { it.id.lowercase() },
+                                onSelect = { idx -> onSelectDefaultSecurityLevel(SecurityLevel.entries[idx]) }
+                            )
                             Text(
-                                text = "• 3rd-party cookies & mixed HTTP/HTTPS content blocked\n" +
-                                    "• Invalid TLS certificates rejected strictly\n" +
-                                    "• Local file/content URIs & WebView telemetry disabled\n" +
-                                    "• External intent links sanitized before opening\n" +
-                                    "• Ephemeral incognito profiles & cloud backup disabled",
+                                text = defaultSecurityLevel.summary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-                }
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                // === SECTION: REAL VPN & ENCRYPTED DNS (DoH) ===
-                item { SectionHeader("VPN & Encrypted DNS (DoH)") }
-
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isVpnActive) ShieldGreen.copy(alpha = 0.55f)
-                            else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                        // VPN toggle + quick handoff row
+                        val installedVpns = knownVpnApps.filter { it.installed }
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            FlatSwitchRow(
+                                title = "VPN integration",
+                                subtitle = when {
+                                    !vpnEnabled -> "Disabled — VPN status monitoring & app prompts off"
+                                    isVpnActive -> "OS VPN tunnel connected"
+                                    else -> "Ready — launch external VPN or check status"
+                                },
+                                checked = vpnEnabled,
+                                tag = "setting_vpn_enabled",
+                                onCheckedChange = onToggleVpnEnabled
+                            )
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Shield,
-                                    contentDescription = null,
-                                    tint = if (isVpnActive) ShieldGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(26.dp)
+                                if (vpnEnabled) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .background(
+                                                if (isVpnActive) ShieldGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                                CircleShape
+                                            )
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text(
+                                    text = if (vpnEnabled) {
+                                        if (isVpnActive) "VPN tunnel connected" else "External VPN handoff"
+                                    } else {
+                                        "Manage OS VPN in Android Settings"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isVpnActive) "OS VPN Connected" else "No VPN Active",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (isVpnActive) ShieldGreen else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (isVpnActive) "Live Android TRANSPORT_VPN detected across all containers."
-                                        else "Launch an installed VPN app or open system VPN settings.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                TextButton(
+                                    onClick = onOpenVpnSettings,
+                                    modifier = Modifier.testTag("open_vpn_settings_button")
+                                ) {
+                                    Text("System VPN")
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
                                 }
                             }
-
-                            val installedVpns = knownVpnApps.filter { it.installed }
-                            if (installedVpns.isNotEmpty()) {
+                            if (vpnEnabled && installedVpns.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     installedVpns.forEach { vpn ->
                                         OutlinedButton(
+                                            shape = RoundedCornerShape(10.dp),
                                             onClick = {
                                                 if (!onLaunchVpnApp(vpn.packageName)) {
                                                     Toast.makeText(context, "Could not launch ${vpn.displayName}", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         ) {
-                                            Icon(Icons.Default.VpnKey, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(vpn.displayName)
+                                            Text(vpn.displayName, style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
                             }
-
-                            OutlinedButton(
-                                onClick = onOpenVpnSettings,
-                                modifier = Modifier.fillMaxWidth().testTag("open_vpn_settings_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Open Android VPN Settings")
-                            }
                         }
-                    }
-                }
 
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                        // Encrypted DNS / DoH enable/disable + compact inline control
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Dns, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("DNS-over-HTTPS & Private DNS", style = MaterialTheme.typography.titleMedium)
-                            }
-                            Text(
-                                text = "Verify encrypted resolver reachability or copy a hostname into Android Private DNS.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            FlatSwitchRow(
+                                title = "Encrypted DNS (DoH)",
+                                subtitle = if (dnsEnabled) "Using ${selectedResolver.label} profile" else "Disabled — using default system/network DNS",
+                                checked = dnsEnabled,
+                                tag = "setting_dns_enabled",
+                                onCheckedChange = onToggleDnsEnabled
                             )
-
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                NetworkPrivacyManager.resolvers.forEach { resolver ->
-                                    FilterChip(
-                                        selected = resolver.id == selectedDohResolverId,
-                                        onClick = { onSelectDohResolver(resolver) },
-                                        label = { Text(resolver.label) }
-                                    )
-                                }
-                            }
-
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
+                            if (dnsEnabled) {
+                                SegmentedOptionRow(
+                                    options = NetworkPrivacyManager.resolvers.map { it.label },
+                                    selectedIndex = NetworkPrivacyManager.resolvers.indexOfFirst { it.id == selectedDohResolverId }.coerceAtLeast(0),
+                                    tagPrefix = "doh_",
+                                    tagKeys = NetworkPrivacyManager.resolvers.map { it.id },
+                                    onSelect = { idx -> onSelectDohResolver(NetworkPrivacyManager.resolvers[idx]) }
+                                )
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = selectedResolver.privateDnsHostname,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = selectedResolver.description,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    Text(
+                                        text = selectedResolver.privateDnsHostname,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                     IconButton(onClick = {
                                         val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         cb.setPrimaryClip(ClipData.newPlainText("Private DNS", selectedResolver.privateDnsHostname))
                                         Toast.makeText(context, "Copied DNS hostname", Toast.LENGTH_SHORT).show()
                                     }) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy DNS hostname", modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy hostname", modifier = Modifier.size(16.dp))
                                     }
                                 }
-                            }
-
-                            dohProbeResult?.let { res ->
-                                Text(
-                                    text = "${if (res.success) "✓" else "✕"} ${res.message}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = if (res.success) ShieldGreen else MaterialTheme.colorScheme.error
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Button(
-                                    onClick = onRunDohProbe,
-                                    enabled = !isProbingDoh,
-                                    modifier = Modifier.weight(1f).testTag("test_doh_button")
-                                ) {
-                                    if (isProbingDoh) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
-                                    Text(if (isProbingDoh) "Testing..." else "Test DoH")
-                                }
-                                OutlinedButton(
-                                    onClick = onOpenPrivateDnsSettings,
-                                    modifier = Modifier.weight(1f).testTag("open_private_dns_button")
-                                ) {
-                                    Text("DNS Settings")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // === SECTION: BROWSING ===
-                item { SectionHeader("Browsing Preferences") }
-                item {
-                    SettingCardSwitch(
-                        icon = Icons.Default.DarkMode,
-                        title = "Force Dark Web Pages",
-                        subtitle = "Apply algorithmic dark mode inside websites",
-                        checked = forceDarkWeb,
-                        tag = "setting_force_dark_web",
-                        onCheckedChange = onToggleForceDarkWeb
-                    )
-                }
-                item {
-                    SettingCardSwitch(
-                        icon = Icons.Default.DesktopMac,
-                        title = "Desktop Site Mode",
-                        subtitle = "Request desktop pages in main browser tabs",
-                        checked = desktopModeEnabled,
-                        tag = "setting_desktop_mode",
-                        onCheckedChange = onToggleDesktopMode
-                    )
-                }
-                item {
-                    SettingCardSwitch(
-                        icon = Icons.Default.Memory,
-                        title = "Software Rendering (Compatibility)",
-                        subtitle = "Off = smooth GPU acceleration. Turn on only if an emulator hangs.",
-                        checked = softwareRendering,
-                        tag = "setting_software_render",
-                        onCheckedChange = onToggleSoftwareRendering
-                    )
-                }
-
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("Default Search Engine", style = MaterialTheme.typography.titleMedium)
-                            }
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                SearchEngine.entries.forEach { engine ->
-                                    FilterChip(
-                                        selected = defaultSearchEngine == engine,
-                                        onClick = { onSelectSearchEngine(engine) },
-                                        label = { Text(engine.displayName) }
+                                dohProbeResult?.let { res ->
+                                    Text(
+                                        text = "${if (res.success) "✓" else "✕"} ${res.message}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = if (res.success) ShieldGreen else MaterialTheme.colorScheme.error
                                     )
                                 }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = onRunDohProbe,
+                                        enabled = !isProbingDoh,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).testTag("test_doh_button")
+                                    ) {
+                                        if (isProbingDoh) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onPrimary
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                        }
+                                        Text(if (isProbingDoh) "Testing" else "Test DoH")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onOpenPrivateDnsSettings,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1f).testTag("open_private_dns_button")
+                                    ) {
+                                        Text("Private DNS")
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "System Private DNS can also be turned off in Android settings.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = onOpenPrivateDnsSettings,
+                                        modifier = Modifier.testTag("open_private_dns_button")
+                                    ) {
+                                        Text("Private DNS")
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
-                // === SECTION: DATA ===
-                item { SectionHeader("Data & Storage") }
+                item { HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant) }
+
+                // === BROWSING ===
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        GroupTitle("Browsing", "defaults for normal tabs")
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlatSwitchRow(
+                            title = "Force dark web pages",
+                            subtitle = "Invert bright pages in dark mode",
+                            checked = forceDarkWeb,
+                            tag = "setting_force_dark_web",
+                            onCheckedChange = onToggleForceDarkWeb
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        FlatSwitchRow(
+                            title = "Desktop site mode",
+                            subtitle = "Send desktop UA, client hints, and viewport",
+                            checked = desktopModeEnabled,
+                            tag = "setting_desktop_mode",
+                            onCheckedChange = onToggleDesktopMode
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        FlatSwitchRow(
+                            title = "Software rendering",
+                            subtitle = "Compatibility fallback if GPU glitches occur",
+                            checked = softwareRendering,
+                            tag = "setting_software_render",
+                            onCheckedChange = onToggleSoftwareRendering
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        FlatSwitchRow(
+                            title = "Auto-open links in isolated apps",
+                            subtitle = "External links matching an isolated domain open in that container",
+                            checked = autoRouteIsolatedLinks,
+                            tag = "setting_auto_route_links",
+                            onCheckedChange = onToggleAutoRouteIsolatedLinks
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Column(
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Search engine", style = MaterialTheme.typography.bodyLarge)
+                            SegmentedOptionRow(
+                                options = SearchEngine.entries.map { it.displayName },
+                                selectedIndex = SearchEngine.entries.indexOf(defaultSearchEngine),
+                                tagPrefix = "engine_",
+                                tagKeys = SearchEngine.entries.map { it.name.lowercase() },
+                                onSelect = { idx -> onSelectSearchEngine(SearchEngine.entries[idx]) }
+                            )
+                        }
+                    }
+                }
+
+                item { HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant) }
+
+                // === STORAGE & HARDENING SUMMARY ===
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GroupTitle("Safeguards & data", "cloud backup disabled")
+                        Text(
+                            text = "Strict TLS verification, blocked mixed content, sanitized external links, no WebView metrics, and zero cross-app storage sharing are permanently enforced.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = onExportAppsBackup,
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f).testTag("setting_export_backup")
+                            ) {
+                                Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export apps")
+                            }
+                            OutlinedButton(
+                                onClick = onImportAppsBackup,
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f).testTag("setting_import_backup")
+                            ) {
+                                Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Restore apps")
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { showClearDataDialog = true }
-                                .padding(16.dp),
+                                .padding(vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Icon(
+                                Icons.Default.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Clear Main Browser Data", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "Clears history, cookies, and web storage. Sandboxed apps stay isolated. Cloud backup is OFF.",
+                                    text = "Clear main browser data",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = "Leaves isolated apps and bookmarks untouched",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -582,10 +498,8 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showClearDataDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            title = { Text("Clear Main Browser Data?") },
-            text = {
-                Text("Deletes browsing history, main-browser cookies, and cached web storage. Isolated sandboxed app containers are unaffected.")
-            },
+            title = { Text("Clear browser data?") },
+            text = { Text("Removes history, main-browser cookies, and cached storage. Sandboxed apps stay isolated.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -593,9 +507,7 @@ fun SettingsScreen(
                         onClearAllData()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("Clear Data")
-                }
+                ) { Text("Clear") }
             },
             dismissButton = {
                 TextButton(onClick = { showClearDataDialog = false }) { Text("Cancel") }
@@ -605,53 +517,85 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(top = 6.dp, start = 4.dp)
-    )
+private fun GroupTitle(title: String, subtitle: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleLarge)
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 2.dp)
+        )
+    }
 }
 
 @Composable
-private fun SettingCardSwitch(
-    icon: ImageVector,
+private fun FlatSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     tag: String,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
             .clickable { onCheckedChange(!checked) }
-            .testTag(tag)
+            .padding(vertical = 10.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun SegmentedOptionRow(
+    options: List<String>,
+    selectedIndex: Int,
+    tagPrefix: String,
+    tagKeys: List<String>,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Surface(
+                onClick = { onSelect(index) },
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.background else Color.Transparent,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .testTag("$tagPrefix${tagKeys.getOrElse(index) { index.toString() }}")
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.onBackground
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }
 }

@@ -103,7 +103,7 @@ class NetworkPrivacyManager(private val context: Context) {
         _isVpnActive.value = checkVpnActiveNow()
     }
 
-    private fun checkVpnActiveNow(): Boolean {
+    fun checkVpnActiveNow(): Boolean {
         return try {
             @Suppress("DEPRECATION")
             connectivityManager.allNetworks.any { network ->
@@ -247,6 +247,38 @@ class NetworkPrivacyManager(private val context: Context) {
                 description = "System-wide ad & tracker blocking"
             )
         )
+
+        const val POLICY_INHERIT = "INHERIT"
+        const val DNS_DISABLED = "DISABLED"
+        const val VPN_ENABLED = "ENABLED"
+        const val VPN_DISABLED = "DISABLED"
+
+        fun resolveEffectiveDns(
+            perAppOverride: String?,
+            mainDnsEnabled: Boolean,
+            mainResolverId: String
+        ): String {
+            val raw = perAppOverride?.trim().orEmpty()
+            return when {
+                raw.equals(DNS_DISABLED, ignoreCase = true) -> DNS_DISABLED
+                raw.isBlank() || raw.equals(POLICY_INHERIT, ignoreCase = true) ->
+                    if (mainDnsEnabled) mainResolverId else DNS_DISABLED
+                resolvers.any { it.id == raw } -> raw
+                else -> if (mainDnsEnabled) mainResolverId else DNS_DISABLED
+            }
+        }
+
+        fun isEffectiveVpnEnabled(
+            perAppPolicy: String?,
+            mainVpnEnabled: Boolean
+        ): Boolean {
+            val raw = perAppPolicy?.trim().orEmpty()
+            return when {
+                raw.equals(VPN_DISABLED, ignoreCase = true) -> false
+                raw.equals(VPN_ENABLED, ignoreCase = true) -> true
+                else -> mainVpnEnabled
+            }
+        }
 
         fun getResolverById(id: String?): DohResolver {
             return resolvers.firstOrNull { it.id == id } ?: resolvers.first()

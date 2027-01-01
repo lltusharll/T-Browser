@@ -7,9 +7,11 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -18,22 +20,46 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.example.SandboxedWebActivity
 import com.example.core.AdBlocker
 import com.example.core.SecurityGuard
+import com.example.core.WebViewRuntimeGuard
 import com.example.ui.TabItem
 import java.io.ByteArrayInputStream
 
@@ -66,13 +92,25 @@ class WebViewPool {
         } else false
     }
 
+    fun evictCrashed(tabId: String, crashedView: WebView?) {
+        val removed = views.remove(tabId)
+        val target = crashedView ?: removed
+        if (target != null) {
+            (target.parent as? ViewGroup)?.removeView(target)
+            runCatching { target.stopLoading() }
+            runCatching { target.destroy() }
+        }
+        lastCommandVersions.remove(tabId)
+    }
+
     fun pruneClosedTabs(openTabIds: Set<String>) {
         val iterator = views.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
             if (!openTabIds.contains(entry.key)) {
-                entry.value.stopLoading()
-                entry.value.destroy()
+                (entry.value.parent as? ViewGroup)?.removeView(entry.value)
+                runCatching { entry.value.stopLoading() }
+                runCatching { entry.value.destroy() }
                 wipeAndDeleteIncognitoProfile(entry.key)
                 lastCommandVersions.remove(entry.key)
                 iterator.remove()
@@ -82,8 +120,9 @@ class WebViewPool {
 
     fun destroyAll() {
         views.forEach { (tabId, wv) ->
-            wv.stopLoading()
-            wv.destroy()
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            runCatching { wv.stopLoading() }
+            runCatching { wv.destroy() }
             wipeAndDeleteIncognitoProfile(tabId)
         }
         views.clear()
@@ -127,6 +166,8 @@ fun BrowserWebViewHost(
     onExternalSchemeRequest: (String) -> Unit,
     onSslErrorDetected: (String) -> Unit,
     onFileChooserRequest: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean,
+    onScrollHideChange: (Boolean) -> Unit = {},
+    onPageColorExtracted: (String, Color?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val currentAdBlock by rememberUpdatedState(adBlockEnabled)
@@ -141,10 +182,20 @@ fun BrowserWebViewHost(
     val currentOnScheme by rememberUpdatedState(onExternalSchemeRequest)
     val currentOnSslError by rememberUpdatedState(onSslErrorDetected)
     val currentOnFileChooser by rememberUpdatedState(onFileChooserRequest)
+    val currentOnScrollHide by rememberUpdatedState(onScrollHideChange)
+    val currentOnPageColor by rememberUpdatedState(onPageColorExtracted)
+
+    val crashedTabs = remember { mutableStateMapOf<String, Boolean>() }
+    val softwareFallbackTabs = remember { mutableStateMapOf<String, Boolean>() }
+    val recoveryAttempts = remember { mutableStateMapOf<String, Int>() }
+    var recoveryEpoch by remember { mutableIntStateOf(0) }
 
     val tabIds = remember(tabs) { tabs.map { it.id }.toSet() }
     LaunchedEffect(tabIds) {
         pool.pruneClosedTabs(tabIds)
+        crashedTabs.keys.filter { it !in tabIds }.forEach { crashedTabs.remove(it) }
+        softwareFallbackTabs.keys.filter { it !in tabIds }.forEach { softwareFallbackTabs.remove(it) }
+        recoveryAttempts.keys.filter { it !in tabIds }.forEach { recoveryAttempts.remove(it) }
     }
 
     DisposableEffect(Unit) {
@@ -153,61 +204,123 @@ fun BrowserWebViewHost(
         }
     }
 
+    val isActiveCrashed = crashedTabs[activeTab.id] == true
+    val useSoftwareForActive = WebViewRuntimeGuard.shouldUseSoftwareLayer(
+        explicitSoftwarePreference = currentSoftware,
+        crashFallbackActive = softwareFallbackTabs[activeTab.id] == true
+    )
+
     Box(modifier = modifier.fillMaxSize()) {
-        androidx.compose.runtime.key(activeTab.id) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    pool.getOrCreate(activeTab.id) {
-                        createBrowserWebView(
-                            context = context,
-                            pool = pool,
-                            tabId = activeTab.id,
-                            initialUrl = activeTab.url,
-                            isIncognito = activeTab.isIncognito,
-                            desktopMode = currentDesktop,
-                            forceDark = currentForceDark,
-                            softwareRendering = currentSoftware,
-                            isAdBlock = { currentAdBlock },
-                            isHttpsOnly = { currentHttpsOnly },
-                            onStart = currentOnStart,
-                            onFinish = currentOnFinish,
-                            onProgress = currentOnProgress,
-                            onBlocked = currentOnBlocked,
-                            onScheme = currentOnScheme,
-                            onSslError = currentOnSslError,
-                            onFileChooser = currentOnFileChooser
-                        ).also {
-                            pool.shouldExecuteLoadCommand(activeTab.id, activeTab.loadCommandVersion)
-                        }
+        if (isActiveCrashed) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(32.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(36.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Page renderer restarted",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "The web engine stopped unexpectedly. Reload to continue safely in compatibility mode.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                Button(
+                    shape = RoundedCornerShape(12.dp),
+                    onClick = {
+                        softwareFallbackTabs[activeTab.id] = true
+                        crashedTabs.remove(activeTab.id)
+                        recoveryEpoch++
                     }
-                },
-                update = { webView ->
-                    val targetLayer = if (currentSoftware) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_HARDWARE
-                    if (webView.layerType != targetLayer) {
-                        webView.setLayerType(targetLayer, null)
-                    }
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        if (webView.settings.isAlgorithmicDarkeningAllowed != currentForceDark) {
-                            webView.settings.isAlgorithmicDarkeningAllowed = currentForceDark
-                        }
-                    }
-
-                    val targetUa = if (currentDesktop) SandboxedWebActivity.DESKTOP_UA else SandboxedWebActivity.MOBILE_UA
-                    if (webView.settings.userAgentString != targetUa) {
-                        webView.settings.userAgentString = targetUa
-                        webView.reload()
-                    }
-
-                    if (pool.shouldExecuteLoadCommand(activeTab.id, activeTab.loadCommandVersion) &&
-                        SecurityGuard.isSafeHttpUrl(activeTab.url)
-                    ) {
-                        val loadTarget = if (currentHttpsOnly) SecurityGuard.upgradeToHttps(activeTab.url) else activeTab.url
-                        webView.loadUrl(loadTarget)
-                    }
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("Reload safely")
                 }
-            )
+            }
+        } else {
+            androidx.compose.runtime.key(activeTab.id, recoveryEpoch) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        pool.getOrCreate(activeTab.id) {
+                            createBrowserWebView(
+                                context = context,
+                                pool = pool,
+                                tabId = activeTab.id,
+                                initialUrl = activeTab.url,
+                                isIncognito = activeTab.isIncognito,
+                                desktopMode = currentDesktop,
+                                forceDark = currentForceDark,
+                                softwareRendering = useSoftwareForActive,
+                                isAdBlock = { currentAdBlock },
+                                isHttpsOnly = { currentHttpsOnly },
+                                onStart = currentOnStart,
+                                onFinish = currentOnFinish,
+                                onProgress = currentOnProgress,
+                                onBlocked = currentOnBlocked,
+                                onScheme = currentOnScheme,
+                                onSslError = currentOnSslError,
+                                onFileChooser = currentOnFileChooser,
+                                onScrollHide = { hide -> currentOnScrollHide(hide) },
+                                onPageColor = { id, c -> currentOnPageColor(id, c) },
+                                onRendererCrashed = { crashedId ->
+                                    val attempts = recoveryAttempts[crashedId] ?: 0
+                                    softwareFallbackTabs[crashedId] = true
+                                    if (attempts < 1) {
+                                        recoveryAttempts[crashedId] = attempts + 1
+                                        recoveryEpoch++
+                                    } else {
+                                        crashedTabs[crashedId] = true
+                                    }
+                                }
+                            ).also {
+                                pool.shouldExecuteLoadCommand(activeTab.id, activeTab.loadCommandVersion)
+                            }
+                        }
+                    },
+                    update = { webView ->
+                        val targetLayer = if (useSoftwareForActive) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE
+                        if (webView.layerType != targetLayer) {
+                            webView.setLayerType(targetLayer, null)
+                        }
+
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                            if (WebSettingsCompat.isAlgorithmicDarkeningAllowed(webView.settings) != currentForceDark) {
+                                WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, currentForceDark)
+                            }
+                        }
+
+                        val targetUa = if (currentDesktop) SandboxedWebActivity.DESKTOP_UA else SandboxedWebActivity.MOBILE_UA
+                        if (webView.settings.userAgentString != targetUa) {
+                            SandboxedWebActivity.applyDesktopMode(webView, currentDesktop)
+                            webView.reload()
+                        }
+
+                        if (pool.shouldExecuteLoadCommand(activeTab.id, activeTab.loadCommandVersion) &&
+                            SecurityGuard.isSafeHttpUrl(activeTab.url)
+                        ) {
+                            val loadTarget = if (currentHttpsOnly) SecurityGuard.upgradeToHttps(activeTab.url) else activeTab.url
+                            webView.loadUrl(loadTarget)
+                        }
+                    }
+                )
+            }
         }
     }
 }
@@ -230,10 +343,24 @@ private fun createBrowserWebView(
     onBlocked: () -> Unit,
     onScheme: (String) -> Unit,
     onSslError: (String) -> Unit,
-    onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean
+    onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean,
+    onScrollHide: (Boolean) -> Unit,
+    onPageColor: (String, Color?) -> Unit,
+    onRendererCrashed: (String) -> Unit
 ): WebView {
     return WebView(context).apply {
-        setLayerType(if (softwareRendering) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_HARDWARE, null)
+        setLayerType(if (softwareRendering) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE, null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+        }
+        setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            val dy = scrollY - oldScrollY
+            when {
+                scrollY <= 16 -> onScrollHide(false)
+                dy > 14 -> onScrollHide(true)
+                dy < -14 -> onScrollHide(false)
+            }
+        }
 
         var incognitoCookieManager: CookieManager? = null
         if (isIncognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -272,11 +399,11 @@ private fun createBrowserWebView(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 safeBrowsingEnabled = true
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                isAlgorithmicDarkeningAllowed = forceDark
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, forceDark)
             }
-            userAgentString = if (desktopMode) SandboxedWebActivity.DESKTOP_UA else SandboxedWebActivity.MOBILE_UA
         }
+        SandboxedWebActivity.applyDesktopMode(this, desktopMode)
 
         setDownloadListener { downloadUrl, userAgent, contentDisposition, mimetype, _ ->
             SandboxedWebActivity.handleSafeDownload(
@@ -318,6 +445,7 @@ private fun createBrowserWebView(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                onScrollHide(false)
                 if (url != null) {
                     onStart(tabId, url, view?.title.orEmpty(), view?.canGoBack() == true, view?.canGoForward() == true)
                 }
@@ -325,6 +453,14 @@ private fun createBrowserWebView(
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (view != null) {
+                    if (view.settings.userAgentString == SandboxedWebActivity.DESKTOP_UA) {
+                        SandboxedWebActivity.injectDesktopViewport(view)
+                    }
+                    view.evaluateJavascript(PAGE_COLOR_PROBE_JS) { raw ->
+                        onPageColor(tabId, parsePageTintColor(raw))
+                    }
+                }
                 if (url != null) {
                     onFinish(tabId, url, view?.title.orEmpty(), view?.canGoBack() == true, view?.canGoForward() == true)
                 }
@@ -341,6 +477,13 @@ private fun createBrowserWebView(
                     }
                 }
                 return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                // Prevent renderer crashes/OOM kills from crashing the host browser process
+                pool.evictCrashed(tabId, view)
+                onRendererCrashed(tabId)
+                return true
             }
         }
 
@@ -386,4 +529,67 @@ private fun createBrowserWebView(
             loadUrl(safeTarget)
         }
     }
+}
+
+private const val PAGE_COLOR_PROBE_JS = """
+(function() {
+    try {
+        var meta = document.querySelector('meta[name="theme-color"]');
+        var tc = meta && meta.content ? meta.content.trim() : '';
+        var b = document.body ? window.getComputedStyle(document.body).backgroundColor : '';
+        var h = window.getComputedStyle(document.documentElement).backgroundColor || '';
+        return JSON.stringify({ tc: tc, b: b, h: h });
+    } catch (e) {
+        return '';
+    }
+})();
+"""
+
+internal fun parsePageTintColor(rawEvaluateResult: String?): Color? {
+    if (rawEvaluateResult.isNullOrBlank() || rawEvaluateResult == "null") return null
+    return try {
+        val unquoted = if (rawEvaluateResult.startsWith("\"") && rawEvaluateResult.endsWith("\"")) {
+            org.json.JSONTokener(rawEvaluateResult).nextValue() as? String ?: return null
+        } else {
+            rawEvaluateResult
+        }
+        if (unquoted.isBlank()) return null
+        val obj = org.json.JSONObject(unquoted)
+        parseCssColor(obj.optString("tc"))
+            ?: parseCssColor(obj.optString("b"))
+            ?: parseCssColor(obj.optString("h"))
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun parseCssColor(raw: String?): Color? {
+    val value = raw?.trim()?.lowercase() ?: return null
+    if (value.isEmpty() || value == "transparent") return null
+    if (value.startsWith("#")) {
+        val hex = value.removePrefix("#")
+        return when (hex.length) {
+            3 -> {
+                val r = hex[0].toString().repeat(2).toIntOrNull(16) ?: return null
+                val g = hex[1].toString().repeat(2).toIntOrNull(16) ?: return null
+                val b = hex[2].toString().repeat(2).toIntOrNull(16) ?: return null
+                Color(r, g, b)
+            }
+            6 -> {
+                val rgb = hex.toIntOrNull(16) ?: return null
+                Color((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF)
+            }
+            else -> null
+        }
+    }
+    val rgbMatch = Regex("""rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)""").find(value)
+    if (rgbMatch != null) {
+        val r = rgbMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 255) ?: return null
+        val g = rgbMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 255) ?: return null
+        val b = rgbMatch.groupValues[3].toIntOrNull()?.coerceIn(0, 255) ?: return null
+        val a = rgbMatch.groupValues[4].toFloatOrNull() ?: 1f
+        if (a <= 0.1f) return null
+        return Color(r, g, b)
+    }
+    return null
 }
