@@ -98,7 +98,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _themeConfig = MutableStateFlow(ThemeConfig())
     val themeConfig: StateFlow<ThemeConfig> = _themeConfig.asStateFlow()
 
-    private val _forceDarkWeb = MutableStateFlow(true)
+    private val _forceDarkWeb = MutableStateFlow(false)
     val forceDarkWeb: StateFlow<Boolean> = _forceDarkWeb.asStateFlow()
 
     private val _desktopModeEnabled = MutableStateFlow(false)
@@ -182,7 +182,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 tintBackground = loadedTint,
                 amoledBlack = loadedAmoled
             )
-            _forceDarkWeb.value = repository.getSetting("dark_mode", "true").toBoolean()
+            _forceDarkWeb.value = repository.getSetting("dark_mode", "false").toBoolean()
             _desktopModeEnabled.value = repository.getSetting("desktop_mode", "false").toBoolean()
             _softwareRendering.value = repository.getSetting("software_rendering", "false").toBoolean()
             _defaultSearchEngine.value = SearchEngine.fromName(repository.getSetting("search_engine", "Google"))

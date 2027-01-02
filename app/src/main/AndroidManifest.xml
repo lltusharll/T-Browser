@@ -21,6 +21,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:hardwareAccelerated="true"
         android:theme="@style/Theme.MyApplication">
 
         <!-- Opt out of Chromium WebView usage metrics telemetry -->
@@ -34,6 +35,7 @@
             android:launchMode="singleTop"
             android:alwaysRetainTaskState="false"
             android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:label="@string/app_name"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
@@ -75,7 +77,8 @@
             android:process=":sandbox_0"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot0"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot1Activity"
@@ -83,7 +86,8 @@
             android:process=":sandbox_1"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot1"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot2Activity"
@@ -91,7 +95,8 @@
             android:process=":sandbox_2"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot2"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot3Activity"
@@ -99,7 +104,8 @@
             android:process=":sandbox_3"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot3"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot4Activity"
@@ -107,7 +113,8 @@
             android:process=":sandbox_4"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot4"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot5Activity"
@@ -115,7 +122,8 @@
             android:process=":sandbox_5"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot5"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot6Activity"
@@ -123,7 +131,8 @@
             android:process=":sandbox_6"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot6"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot7Activity"
@@ -131,7 +140,8 @@
             android:process=":sandbox_7"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot7"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot8Activity"
@@ -139,7 +149,8 @@
             android:process=":sandbox_8"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot8"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
         <activity
             android:name=".SandboxSlot9Activity"
@@ -147,7 +158,8 @@
             android:process=":sandbox_9"
             android:taskAffinity="com.aistudio.weblite.sandbox.slot9"
             android:documentLaunchMode="intoExisting"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
 
         <!-- Overflow isolated process for apps beyond the 10 dedicated PID slots (uses per-app ProfileStore) -->
@@ -157,7 +169,8 @@
             android:process=":sandbox_overflow"
             android:taskAffinity="com.aistudio.weblite.sandbox.overflow"
             android:documentLaunchMode="always"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
 
         <!-- Dedicated zero-trace ephemeral secret process (never saves cookies/storage/history) -->
@@ -168,7 +181,8 @@
             android:excludeFromRecents="true"
             android:taskAffinity="com.aistudio.weblite.sandbox.secret"
             android:documentLaunchMode="always"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
             android:theme="@style/Theme.WebLite.Sandbox" />
     </application>
 

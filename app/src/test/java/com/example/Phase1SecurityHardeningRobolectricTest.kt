@@ -281,4 +281,47 @@ class Phase1SecurityHardeningRobolectricTest {
 
         dir1.deleteRecursively()
     }
+
+    @Test
+    fun `mobile user agent strips wv and Version markers while preserving Chromium version`() {
+        val rawWebViewUa =
+            "Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/AP3A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/133.0.6943.49 Mobile Safari/537.36"
+        val cleaned = SandboxedWebActivity.buildCleanMobileUserAgent(rawWebViewUa)
+
+        assertFalse("Cleaned UA must not contain '; wv' token", cleaned.contains("; wv"))
+        assertFalse("Cleaned UA must not contain 'Version/4.0' token", cleaned.contains("Version/4.0"))
+        assertTrue("Cleaned UA must preserve Chromium version", cleaned.contains("Chrome/133.0.6943.49"))
+        assertEquals(
+            cleaned,
+            SandboxedWebActivity.resolveEffectiveUa(rawWebViewUa, desktopMode = false, customUserAgent = "")
+        )
+        assertEquals(
+            SandboxedWebActivity.DESKTOP_UA,
+            SandboxedWebActivity.resolveEffectiveUa(rawWebViewUa, desktopMode = true, customUserAgent = "")
+        )
+        assertEquals(
+            "CustomUA/1.0",
+            SandboxedWebActivity.resolveEffectiveUa(rawWebViewUa, desktopMode = false, customUserAgent = "CustomUA/1.0")
+        )
+        assertEquals(
+            SandboxedWebActivity.MOBILE_UA,
+            SandboxedWebActivity.buildCleanMobileUserAgent("")
+        )
+    }
+
+    @Test
+    fun `backdrop filter compatibility script targets global rules in software mode and dialogs in hardware mode`() {
+        val swJs = com.example.core.WebViewRuntimeGuard.buildBackdropCompatJs(useSoftwareLayer = true)
+        val hwJs = com.example.core.WebViewRuntimeGuard.buildBackdropCompatJs(useSoftwareLayer = false)
+
+        assertTrue(swJs.contains("weblite-backdrop-compat"))
+        assertTrue(swJs.contains("*, *::before, *::after"))
+        assertTrue(swJs.contains("backdrop-filter: none !important"))
+
+        assertTrue(hwJs.contains("weblite-backdrop-compat"))
+        assertTrue(hwJs.contains("[role=dialog]"))
+        assertTrue(hwJs.contains("[class*=backdrop-blur]"))
+        assertTrue(hwJs.contains(".app-modal"))
+        assertFalse(hwJs.contains("*, *::before, *::after"))
+    }
 }

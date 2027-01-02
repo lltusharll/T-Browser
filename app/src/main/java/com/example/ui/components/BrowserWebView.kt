@@ -20,6 +20,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -86,6 +88,7 @@ class WebViewPool(
         if (existing != null) {
             views.remove(tabId)
             views[tabId] = existing
+            (existing.parent as? ViewGroup)?.removeView(existing)
             runCatching { existing.onResume() }
             return existing
         }
@@ -225,6 +228,7 @@ fun BrowserWebViewHost(
     val softwareFallbackTabs = remember { mutableStateMapOf<String, Boolean>() }
     val recoveryAttempts = remember { mutableStateMapOf<String, Int>() }
     var recoveryEpoch by remember { mutableIntStateOf(0) }
+    var pendingPopup by remember { mutableStateOf<PopupWindowRequest?>(null) }
 
     LaunchedEffect(activeTab.id) {
         pool.setActiveTab(activeTab.id)
@@ -350,7 +354,13 @@ fun BrowserWebViewHost(
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
-                        pool.getOrCreate(activeTab.id) {
+                        val container = FrameLayout(context).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                        val webView = pool.getOrCreate(activeTab.id) {
                             createBrowserWebView(
                                 context = context,
                                 pool = pool,
@@ -362,6 +372,14 @@ fun BrowserWebViewHost(
                                 softwareRendering = useSoftwareForActive,
                                 isAdBlock = { currentAdBlock },
                                 isHttpsOnly = { currentHttpsOnly },
+                                isDesktop = { currentDesktop },
+                                isForceDark = { currentForceDark },
+                                isSoftware = {
+                                    WebViewRuntimeGuard.shouldUseSoftwareLayer(
+                                        explicitSoftwarePreference = currentSoftware,
+                                        crashFallbackActive = softwareFallbackTabs[activeTab.id] == true
+                                    )
+                                },
                                 onStart = currentOnStart,
                                 onFinish = currentOnFinish,
                                 onProgress = currentOnProgress,
@@ -371,6 +389,7 @@ fun BrowserWebViewHost(
                                 onFileChooser = currentOnFileChooser,
                                 onScrollHide = { hide -> currentOnScrollHide(hide) },
                                 onPageColor = { id, c -> currentOnPageColor(id, c) },
+                                onOpenPopup = { req -> pendingPopup = req },
                                 onIsolationUnavailable = { id, reason ->
                                     isolationUnavailableReasons[id] = reason
                                 },
@@ -388,8 +407,16 @@ fun BrowserWebViewHost(
                                 pool.shouldExecuteLoadCommand(activeTab.id, activeTab.loadCommandVersion)
                             }
                         }
+                        (webView.parent as? ViewGroup)?.removeView(webView)
+                        webView.layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        container.addView(webView)
+                        container
                     },
-                    update = { webView ->
+                    update = { container ->
+                        val webView = container.getChildAt(0) as? WebView ?: return@AndroidView
                         val targetLayer = if (useSoftwareForActive) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE
                         if (webView.layerType != targetLayer) {
                             webView.setLayerType(targetLayer, null)
@@ -401,8 +428,8 @@ fun BrowserWebViewHost(
                             }
                         }
 
-                        val targetUa = if (currentDesktop) SandboxedWebActivity.DESKTOP_UA else SandboxedWebActivity.MOBILE_UA
-                        if (webView.settings.userAgentString != targetUa) {
+                        val isDesktopUa = webView.settings.userAgentString == SandboxedWebActivity.DESKTOP_UA
+                        if (currentDesktop != isDesktopUa) {
                             SandboxedWebActivity.applyDesktopMode(webView, currentDesktop)
                             webView.reload()
                         }
@@ -413,10 +440,20 @@ fun BrowserWebViewHost(
                             val loadTarget = if (currentHttpsOnly) SecurityGuard.upgradeToHttps(activeTab.url) else activeTab.url
                             webView.loadUrl(loadTarget)
                         }
+                    },
+                    onRelease = { container ->
+                        container.removeAllViews()
                     }
                 )
             }
         }
+    }
+
+    pendingPopup?.let { popupRequest ->
+        WebPopupDialog(
+            request = popupRequest,
+            onDismiss = { pendingPopup = null }
+        )
     }
 }
 
@@ -432,6 +469,9 @@ private fun createBrowserWebView(
     softwareRendering: Boolean,
     isAdBlock: () -> Boolean,
     isHttpsOnly: () -> Boolean,
+    isDesktop: () -> Boolean,
+    isForceDark: () -> Boolean,
+    isSoftware: () -> Boolean,
     onStart: (String, String, String, Boolean, Boolean) -> Unit,
     onFinish: (String, String, String, Boolean, Boolean) -> Unit,
     onProgress: (String, Int, Boolean, Boolean) -> Unit,
@@ -441,10 +481,15 @@ private fun createBrowserWebView(
     onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean,
     onScrollHide: (Boolean) -> Unit,
     onPageColor: (String, Color?) -> Unit,
+    onOpenPopup: (PopupWindowRequest) -> Unit,
     onIsolationUnavailable: (String, String) -> Unit,
     onRendererCrashed: (String) -> Unit
 ): WebView {
     return WebView(context).apply {
+        layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
         setLayerType(if (softwareRendering) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE, null)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
@@ -486,16 +531,17 @@ private fun createBrowserWebView(
             databaseEnabled = true
             @Suppress("DEPRECATION")
             saveFormData = true
-            loadWithOverviewMode = desktopMode
-            useWideViewPort = desktopMode
+            loadWithOverviewMode = true
+            useWideViewPort = true
             builtInZoomControls = true
             displayZoomControls = false
             setSupportZoom(true)
+            textZoom = 100
             allowFileAccess = false
             allowContentAccess = false
             javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             setGeolocationEnabled(false)
             cacheMode = if (isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -553,15 +599,24 @@ private fun createBrowserWebView(
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (view != null) {
+                    view.evaluateJavascript(WebViewRuntimeGuard.buildBackdropCompatJs(isSoftware()), null)
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (view != null) {
-                    if (desktopMode && view.settings.userAgentString == SandboxedWebActivity.DESKTOP_UA) {
+                    view.evaluateJavascript(WebViewRuntimeGuard.buildBackdropCompatJs(isSoftware()), null)
+                    if (isDesktop() && view.settings.userAgentString == SandboxedWebActivity.DESKTOP_UA) {
                         SandboxedWebActivity.injectDesktopViewport(view)
                     }
                     view.evaluateJavascript(PAGE_COLOR_PROBE_JS) { raw ->
                         onPageColor(tabId, parsePageTintColor(raw))
                     }
+                    view.post { view.requestLayout() }
                 }
                 if (url != null) {
                     onFinish(tabId, url, view?.title.orEmpty(), view?.canGoBack() == true, view?.canGoForward() == true)
@@ -575,7 +630,8 @@ private fun createBrowserWebView(
                 if (isAdBlock() && request != null) {
                     if (AdBlocker.shouldBlock(request.url?.toString(), request.isForMainFrame)) {
                         onBlocked()
-                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        val mime = if (request.url?.path?.endsWith(".js") == true) "application/javascript" else "text/plain"
+                        return WebResourceResponse(mime, "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                     }
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -601,6 +657,35 @@ private fun createBrowserWebView(
                 if (!title.isNullOrBlank() && !current.isNullOrBlank()) {
                     onFinish(tabId, current, title, view.canGoBack(), view.canGoForward())
                 }
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message?
+            ): Boolean {
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                val profileName = if (isIncognito) pool.getIncognitoProfile(tabId) else null
+                if (isIncognito && (profileName == null || !AndroidWebKitIncognitoAdapter.isMultiProfileSupported())) {
+                    // Fail closed: never open an incognito popup without verified profile isolation
+                    return false
+                }
+                onOpenPopup(
+                    PopupWindowRequest(
+                        transport = transport,
+                        resultMsg = resultMsg,
+                        isIncognito = isIncognito,
+                        incognitoProfileName = profileName,
+                        allow3pCookies = false,
+                        desktopMode = isDesktop(),
+                        forceDark = isForceDark(),
+                        softwareRendering = isSoftware(),
+                        isAdBlock = isAdBlock,
+                        onBlocked = onBlocked
+                    )
+                )
+                return true
             }
 
             override fun onPermissionRequest(request: PermissionRequest?) {

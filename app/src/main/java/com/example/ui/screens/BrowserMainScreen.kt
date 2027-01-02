@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -283,13 +285,13 @@ fun BrowserMainScreen(viewModel: BrowserViewModel) {
 
         AppScreen.BROWSER -> {
             Scaffold(
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 snackbarHost = { SnackbarHost(snackbarHostState) }
-            ) { padding ->
+            ) { _ ->
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
-                        .padding(bottom = padding.calculateBottomPadding())
                 ) {
                     if (activeTab.isStartPage) {
                         StartPageScreen(
@@ -329,171 +331,179 @@ fun BrowserMainScreen(viewModel: BrowserViewModel) {
                             onOpenSettings = { viewModel.setScreen(AppScreen.SETTINGS) }
                         )
                     } else {
-                        BrowserWebViewHost(
-                            tabs = tabs.filterNot { it.isStartPage },
-                            activeTab = activeTab,
-                            pool = webViewPool,
-                            adBlockEnabled = adBlockEnabled,
-                            httpsOnlyMode = httpsOnlyMode,
-                            desktopModeEnabled = desktopModeEnabled,
-                            forceDarkWeb = forceDarkWeb,
-                            softwareRendering = softwareRendering,
-                            onPageStarted = { tabId, url, title, canBack, canForward ->
-                                isDockAutoHidden = false
-                                viewModel.updateTabPageStarted(tabId, url, title, canBack, canForward)
-                            },
-                            onPageFinished = { tabId, url, title, canBack, canForward ->
-                                viewModel.updateTabPageFinished(tabId, url, title, canBack, canForward)
-                            },
-                            onProgressChanged = { tabId, progress, canBack, canForward ->
-                                viewModel.updateTabProgress(tabId, progress, canBack, canForward)
-                            },
-                            onBlockedCountChanged = { viewModel.refreshBlockedCount() },
-                            onExternalSchemeRequest = { schemeUrl -> pendingSchemeUrl = schemeUrl },
-                            onSslErrorDetected = { failingUrl -> pendingSslWarningUrl = failingUrl },
-                            onFileChooserRequest = { callback, params ->
-                                pendingFileCallback?.onReceiveValue(null)
-                                pendingFileCallback = callback
-                                try {
-                                    val chooser = params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
-                                        addCategory(Intent.CATEGORY_OPENABLE)
-                                        type = "*/*"
-                                    }
-                                    fileChooserLauncher.launch(chooser)
-                                    true
-                                } catch (_: Exception) {
-                                    pendingFileCallback = null
-                                    false
-                                }
-                            },
-                            onScrollHideChange = { hide ->
-                                isDockAutoHidden = hide
-                            },
-                            onPageColorExtracted = { tabId, tintColor ->
-                                pageTintColors[tabId] = tintColor
-                            },
-                            onOpenInSecretSession = { url ->
-                                viewModel.launchSecretSession(url, "Secret Session", context)
-                            },
-                            onCloseTab = { tabId ->
-                                viewModel.closeTab(tabId)
-                            }
-                        )
-
                         val dockVisible = showFindBar || (!isDockAutoHidden && !isDockManuallyHidden)
 
-                        AnimatedVisibility(
-                            visible = dockVisible,
-                            enter = fadeIn() + slideInVertically { it },
-                            exit = fadeOut() + slideOutVertically { it },
-                            modifier = Modifier.align(Alignment.BottomCenter)
-                        ) {
-                            Column {
-                                if (showFindBar) {
-                                    FindInPageBar(
-                                        query = findQuery,
-                                        activeMatchIndex = findActiveIndex,
-                                        totalMatches = findTotalMatches,
-                                        onQueryChange = { q ->
-                                            findQuery = q
-                                            val wv = webViewPool.get(activeTab.id)
-                                            if (wv != null) {
-                                                if (q.isEmpty()) {
-                                                    wv.clearMatches()
-                                                    findActiveIndex = 0
-                                                    findTotalMatches = 0
-                                                } else {
-                                                    wv.setFindListener { active, count, _ ->
-                                                        findActiveIndex = active
-                                                        findTotalMatches = count
-                                                    }
-                                                    wv.findAllAsync(q)
-                                                }
-                                            }
-                                        },
-                                        onPrev = { webViewPool.get(activeTab.id)?.findNext(false) },
-                                        onNext = { webViewPool.get(activeTab.id)?.findNext(true) },
-                                        onClose = {
-                                            showFindBar = false
-                                            findQuery = ""
-                                            findActiveIndex = 0
-                                            findTotalMatches = 0
-                                            webViewPool.get(activeTab.id)?.clearMatches()
-                                        }
-                                    )
-                                }
-                                BottomAddressBar(
-                                    tabId = activeTab.id,
-                                    url = activeTab.url,
-                                    canGoBack = activeTab.canGoBack,
-                                    isIncognito = activeTab.isIncognito,
-                                    vpnActive = isVpnActive,
-                                    tabCount = tabs.size,
-                                    sandboxAppCount = sandboxedApps.size,
-                                    progress = activeTab.progress,
-                                    searchPlaceholder = "Search ${defaultSearchEngine.displayName} or enter URL",
-                                    pageTintColor = pageTintColors[activeTab.id],
-                                    onUrlSubmit = { query ->
-                                        isDockAutoHidden = false
-                                        isDockManuallyHidden = false
-                                        viewModel.navigateActiveTab(query)
-                                    },
-                                    onOpenSecretQuery = { query ->
-                                        viewModel.launchSecretSession(query, if (query.isBlank()) "Secret Session" else query, context)
-                                    },
-                                    onIsolateQuery = { raw ->
-                                        val normalized = UrlFormatter.normalizeAppUrl(raw)
-                                        installDraftUrl = normalized
-                                        installDraftTitle = UrlFormatter.displayHost(normalized)
-                                        showInstallDialog = true
-                                    },
-                                    onSwipeTab = { delta -> viewModel.switchTabRelative(delta) },
-                                    onBack = { webViewPool.get(activeTab.id)?.goBack() },
-                                    onHome = { viewModel.openStartPageInActiveTab() },
-                                    onOpenAppsManager = { viewModel.setScreen(AppScreen.SANDBOXED_APPS) },
-                                    onOpenTabs = { viewModel.setScreen(AppScreen.TABS) },
-                                    onOpenMenu = { showMenu = true },
-                                    onHideDock = { isDockManuallyHidden = true }
-                                )
-                            }
-                        }
-
-                        // Subtle translucent restore pill when dock is auto-hidden or manually dismissed
-                        AnimatedVisibility(
-                            visible = !dockVisible,
-                            enter = fadeIn() + slideInVertically { it / 2 },
-                            exit = fadeOut() + slideOutVertically { it / 2 },
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .navigationBarsPadding()
-                                .padding(end = 16.dp, bottom = 14.dp)
-                        ) {
-                            Surface(
-                                onClick = {
-                                    isDockAutoHidden = false
-                                    isDockManuallyHidden = false
-                                },
-                                shape = CircleShape,
-                                color = (pageTintColors[activeTab.id] ?: MaterialTheme.colorScheme.surfaceContainerHigh).copy(alpha = 0.80f),
-                                shadowElevation = 3.dp,
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                                modifier = Modifier.testTag("dock_restore_pill")
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                BrowserWebViewHost(
+                                    tabs = tabs.filterNot { it.isStartPage },
+                                    activeTab = activeTab,
+                                    pool = webViewPool,
+                                    adBlockEnabled = adBlockEnabled,
+                                    httpsOnlyMode = httpsOnlyMode,
+                                    desktopModeEnabled = desktopModeEnabled,
+                                    forceDarkWeb = forceDarkWeb,
+                                    softwareRendering = softwareRendering,
+                                    onPageStarted = { tabId, url, title, canBack, canForward ->
+                                        isDockAutoHidden = false
+                                        viewModel.updateTabPageStarted(tabId, url, title, canBack, canForward)
+                                    },
+                                    onPageFinished = { tabId, url, title, canBack, canForward ->
+                                        viewModel.updateTabPageFinished(tabId, url, title, canBack, canForward)
+                                    },
+                                    onProgressChanged = { tabId, progress, canBack, canForward ->
+                                        viewModel.updateTabProgress(tabId, progress, canBack, canForward)
+                                    },
+                                    onBlockedCountChanged = { viewModel.refreshBlockedCount() },
+                                    onExternalSchemeRequest = { schemeUrl -> pendingSchemeUrl = schemeUrl },
+                                    onSslErrorDetected = { failingUrl -> pendingSslWarningUrl = failingUrl },
+                                    onFileChooserRequest = { callback, params ->
+                                        pendingFileCallback?.onReceiveValue(null)
+                                        pendingFileCallback = callback
+                                        try {
+                                            val chooser = params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                                                addCategory(Intent.CATEGORY_OPENABLE)
+                                                type = "*/*"
+                                            }
+                                            fileChooserLauncher.launch(chooser)
+                                            true
+                                        } catch (_: Exception) {
+                                            pendingFileCallback = null
+                                            false
+                                        }
+                                    },
+                                    onScrollHideChange = { hide ->
+                                        isDockAutoHidden = hide
+                                    },
+                                    onPageColorExtracted = { tabId, tintColor ->
+                                        pageTintColors[tabId] = tintColor
+                                    },
+                                    onOpenInSecretSession = { url ->
+                                        viewModel.launchSecretSession(url, "Secret Session", context)
+                                    },
+                                    onCloseTab = { tabId ->
+                                        viewModel.closeTab(tabId)
+                                    }
+                                )
+
+                                // Subtle translucent restore pill when dock is auto-hidden or manually dismissed
+                                androidx.compose.animation.AnimatedVisibility(
+                                    visible = !dockVisible,
+                                    enter = fadeIn() + slideInVertically { it / 2 },
+                                    exit = fadeOut() + slideOutVertically { it / 2 },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .navigationBarsPadding()
+                                        .padding(end = 16.dp, bottom = 14.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.KeyboardArrowUp,
-                                        contentDescription = "Show dock",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "Dock",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                    Surface(
+                                        onClick = {
+                                            isDockAutoHidden = false
+                                            isDockManuallyHidden = false
+                                        },
+                                        shape = CircleShape,
+                                        color = (pageTintColors[activeTab.id] ?: MaterialTheme.colorScheme.surfaceContainerHigh).copy(alpha = 0.80f),
+                                        shadowElevation = 3.dp,
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                        modifier = Modifier.testTag("dock_restore_pill")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.KeyboardArrowUp,
+                                                contentDescription = "Show dock",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Dock",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            this@Column.AnimatedVisibility(
+                                visible = dockVisible,
+                                enter = fadeIn() + slideInVertically { it },
+                                exit = fadeOut() + slideOutVertically { it },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    if (showFindBar) {
+                                        FindInPageBar(
+                                            query = findQuery,
+                                            activeMatchIndex = findActiveIndex,
+                                            totalMatches = findTotalMatches,
+                                            onQueryChange = { q ->
+                                                findQuery = q
+                                                val wv = webViewPool.get(activeTab.id)
+                                                if (wv != null) {
+                                                    if (q.isEmpty()) {
+                                                        wv.clearMatches()
+                                                        findActiveIndex = 0
+                                                        findTotalMatches = 0
+                                                    } else {
+                                                        wv.setFindListener { active, count, _ ->
+                                                            findActiveIndex = active
+                                                            findTotalMatches = count
+                                                        }
+                                                        wv.findAllAsync(q)
+                                                    }
+                                                }
+                                            },
+                                            onPrev = { webViewPool.get(activeTab.id)?.findNext(false) },
+                                            onNext = { webViewPool.get(activeTab.id)?.findNext(true) },
+                                            onClose = {
+                                                showFindBar = false
+                                                findQuery = ""
+                                                findActiveIndex = 0
+                                                findTotalMatches = 0
+                                                webViewPool.get(activeTab.id)?.clearMatches()
+                                            }
+                                        )
+                                    }
+                                    BottomAddressBar(
+                                        tabId = activeTab.id,
+                                        url = activeTab.url,
+                                        canGoBack = activeTab.canGoBack,
+                                        isIncognito = activeTab.isIncognito,
+                                        vpnActive = isVpnActive,
+                                        tabCount = tabs.size,
+                                        sandboxAppCount = sandboxedApps.size,
+                                        progress = activeTab.progress,
+                                        searchPlaceholder = "Search ${defaultSearchEngine.displayName} or enter URL",
+                                        pageTintColor = pageTintColors[activeTab.id],
+                                        onUrlSubmit = { query ->
+                                            isDockAutoHidden = false
+                                            isDockManuallyHidden = false
+                                            viewModel.navigateActiveTab(query)
+                                        },
+                                        onOpenSecretQuery = { query ->
+                                            viewModel.launchSecretSession(query, if (query.isBlank()) "Secret Session" else query, context)
+                                        },
+                                        onIsolateQuery = { raw ->
+                                            val normalized = UrlFormatter.normalizeAppUrl(raw)
+                                            installDraftUrl = normalized
+                                            installDraftTitle = UrlFormatter.displayHost(normalized)
+                                            showInstallDialog = true
+                                        },
+                                        onSwipeTab = { delta -> viewModel.switchTabRelative(delta) },
+                                        onBack = { webViewPool.get(activeTab.id)?.goBack() },
+                                        onHome = { viewModel.openStartPageInActiveTab() },
+                                        onOpenAppsManager = { viewModel.setScreen(AppScreen.SANDBOXED_APPS) },
+                                        onOpenTabs = { viewModel.setScreen(AppScreen.TABS) },
+                                        onOpenMenu = { showMenu = true },
+                                        onHideDock = { isDockManuallyHidden = true }
                                     )
                                 }
                             }

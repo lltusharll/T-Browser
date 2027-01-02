@@ -30,6 +30,7 @@ import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -304,6 +305,7 @@ open class SandboxedWebActivity : FragmentActivity() {
             var mainDnsEnabled by remember { mutableStateOf(initialMainDnsEnabled) }
             var mainVpnEnabled by remember { mutableStateOf(initialMainVpnEnabled) }
             var mainDohResolverId by remember { mutableStateOf(NetworkPrivacyManager.resolvers.first().id) }
+            var forceDarkWeb by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
                 val loadedMode = ThemeMode.fromValue(repo.getSetting("theme_mode", ThemeMode.SYSTEM.name))
@@ -316,6 +318,7 @@ open class SandboxedWebActivity : FragmentActivity() {
                 mainDnsEnabled = repo.getSetting("dns_enabled", "true").toBoolean()
                 mainVpnEnabled = repo.getSetting("vpn_enabled", "true").toBoolean()
                 mainDohResolverId = repo.getSetting("doh_resolver_id", NetworkPrivacyManager.resolvers.first().id)
+                forceDarkWeb = repo.getSetting("dark_mode", "false").toBoolean()
                 baseThemeConfig = ThemeConfig(
                     themeMode = if (loadedMode == ThemeMode.AMOLED_DARK) ThemeMode.DARK else loadedMode,
                     surfaceStyle = surfaceStyle,
@@ -394,8 +397,11 @@ open class SandboxedWebActivity : FragmentActivity() {
                 var pendingSslWarningUrl by remember { mutableStateOf<String?>(null) }
                 var blockedCount by remember { mutableIntStateOf(0) }
                 var profileIsolationActive by remember { mutableStateOf(false) }
+                var activeProfileName by remember { mutableStateOf<String?>(null) }
                 var webViewRef by remember { mutableStateOf<WebView?>(null) }
                 var isolatedCookieManager by remember { mutableStateOf<CookieManager?>(null) }
+                var lastAppliedUa by remember { mutableStateOf<String?>(null) }
+                var pendingPopup by remember { mutableStateOf<com.example.ui.components.PopupWindowRequest?>(null) }
 
                 LaunchedEffect(biometricLockEnabled) {
                     biometricLockedFlag = biometricLockEnabled
@@ -649,7 +655,17 @@ open class SandboxedWebActivity : FragmentActivity() {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
-                            WebView(ctx).apply {
+                            val container = FrameLayout(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                            val wv = WebView(ctx).apply {
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
                                 setLayerType(
                                     if (useSoftwareFallback) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE,
                                     null
@@ -665,9 +681,11 @@ open class SandboxedWebActivity : FragmentActivity() {
                                         profile.cookieManager.setAcceptCookie(true)
                                         profile.cookieManager.setAcceptThirdPartyCookies(this, allow3pCookies)
                                         isolatedCookieManager = profile.cookieManager
+                                        activeProfileName = profile.name
                                         profileIsolationActive = true
                                         usingMultiProfile = true
                                     } catch (_: Exception) {
+                                        activeProfileName = null
                                         profileIsolationActive = false
                                         usingMultiProfile = false
                                     }
@@ -707,8 +725,8 @@ open class SandboxedWebActivity : FragmentActivity() {
                                     databaseEnabled = !isSecretSession
                                     @Suppress("DEPRECATION")
                                     saveFormData = !isSecretSession
-                                    loadWithOverviewMode = desktopMode
-                                    useWideViewPort = desktopMode
+                                    loadWithOverviewMode = true
+                                    useWideViewPort = true
                                     builtInZoomControls = true
                                     displayZoomControls = false
                                     setSupportZoom(true)
@@ -719,21 +737,25 @@ open class SandboxedWebActivity : FragmentActivity() {
                                     allowFileAccess = false
                                     allowContentAccess = false
                                     javaScriptCanOpenWindowsAutomatically = allowPopups
-                                    setSupportMultipleWindows(false)
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    setSupportMultipleWindows(allowPopups)
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                     setGeolocationEnabled(allowLocation && !isSecretSession)
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                         safeBrowsingEnabled = true
                                     }
                                     if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                                        WebSettingsCompat.setAlgorithmicDarkeningAllowed(
-                                            this,
-                                            effectiveThemeMode != ThemeMode.LIGHT
-                                        )
+                                        WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, forceDarkWeb)
                                     }
                                 }
 
-                                applyDesktopMode(this, desktopMode)
+                                val defaultUa = runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrDefault(MOBILE_UA)
+                                val effectiveUa = resolveEffectiveUa(defaultUa, desktopMode, customUserAgent)
+                                if (customUserAgent.isNotBlank()) {
+                                    settings.userAgentString = customUserAgent
+                                } else {
+                                    applyDesktopMode(this, desktopMode)
+                                }
+                                lastAppliedUa = effectiveUa
 
                                 setDownloadListener { downloadUrl, userAgent, contentDisposition, mimetype, _ ->
                                     if (!allowFileUploads) {
@@ -795,15 +817,32 @@ open class SandboxedWebActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                        super.onPageCommitVisible(view, url)
+                                        if (view != null) {
+                                            view.evaluateJavascript(
+                                                com.example.core.WebViewRuntimeGuard.buildBackdropCompatJs(useSoftwareFallback),
+                                                null
+                                            )
+                                        }
+                                    }
+
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         super.onPageFinished(view, url)
                                         if (url != null) currentUrl = url
-                                        if (view != null && desktopMode) {
-                                            injectDesktopViewport(view)
-                                        }
-                                        if (view != null && !isSecretSession && userScriptEnabled && (userCss.isNotBlank() || userScript.isNotBlank())) {
-                                            val payload = UserScriptPresets.buildInjectionScript(userCss, userScript)
-                                            if (payload.isNotBlank()) view.evaluateJavascript(payload, null)
+                                        if (view != null) {
+                                            view.evaluateJavascript(
+                                                com.example.core.WebViewRuntimeGuard.buildBackdropCompatJs(useSoftwareFallback),
+                                                null
+                                            )
+                                            if (desktopMode) {
+                                                injectDesktopViewport(view)
+                                            }
+                                            if (!isSecretSession && userScriptEnabled && (userCss.isNotBlank() || userScript.isNotBlank())) {
+                                                val payload = UserScriptPresets.buildInjectionScript(userCss, userScript)
+                                                if (payload.isNotBlank()) view.evaluateJavascript(payload, null)
+                                            }
+                                            view.post { view.requestLayout() }
                                         }
                                     }
 
@@ -811,7 +850,19 @@ open class SandboxedWebActivity : FragmentActivity() {
                                         if (adBlockEnabled && request != null) {
                                             if (AdBlocker.shouldBlock(request.url?.toString(), request.isForMainFrame)) {
                                                 blockedCount = AdBlocker.getBlockedCount()
-                                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                                val mime = if (request.url?.path?.endsWith(".js") == true) {
+                                                    "application/javascript"
+                                                } else {
+                                                    "text/plain"
+                                                }
+                                                return WebResourceResponse(
+                                                    mime,
+                                                    "utf-8",
+                                                    204,
+                                                    "No Content",
+                                                    emptyMap(),
+                                                    ByteArrayInputStream(ByteArray(0))
+                                                )
                                             }
                                         }
                                         return super.shouldInterceptRequest(view, request)
@@ -884,6 +935,30 @@ open class SandboxedWebActivity : FragmentActivity() {
                                             false
                                         }
                                     }
+                                    override fun onCreateWindow(
+                                        view: WebView?,
+                                        isDialog: Boolean,
+                                        isUserGesture: Boolean,
+                                        resultMsg: android.os.Message?
+                                    ): Boolean {
+                                        if (!allowPopups) return false
+                                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                        pendingPopup = com.example.ui.components.PopupWindowRequest(
+                                            transport = transport,
+                                            resultMsg = resultMsg,
+                                            isIncognito = false,
+                                            sandboxProfileName = activeProfileName,
+                                            isolatedCookieManager = isolatedCookieManager,
+                                            isSecretSession = isSecretSession,
+                                            allow3pCookies = allow3pCookies,
+                                            desktopMode = desktopMode,
+                                            forceDark = forceDarkWeb,
+                                            softwareRendering = useSoftwareFallback,
+                                            isAdBlock = { adBlockEnabled },
+                                            onBlocked = { blockedCount = AdBlocker.getBlockedCount() }
+                                        )
+                                        return true
+                                    }
                                 }
 
                                 activeWebView = this
@@ -891,24 +966,29 @@ open class SandboxedWebActivity : FragmentActivity() {
                                 loadErrorMessage = null
                                 post { loadUrl(targetUrl) }
                             }
+                            container.addView(wv)
+                            container
                         },
-                        update = { wv ->
+                        update = { container ->
+                            val wv = container.getChildAt(0) as? WebView ?: return@AndroidView
                             wv.settings.javaScriptEnabled = allowJs
                             wv.settings.loadsImagesAutomatically = loadImages
                             wv.settings.mediaPlaybackRequiresUserGesture = !autoPlayMedia
                             wv.settings.javaScriptCanOpenWindowsAutomatically = allowPopups
+                            wv.settings.setSupportMultipleWindows(allowPopups)
                             wv.settings.textZoom = textZoomPercent
-                            wv.settings.setGeolocationEnabled(allowLocation)
+                            wv.settings.setGeolocationEnabled(allowLocation && !isSecretSession)
                             if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                                val allowDark = effectiveThemeMode != ThemeMode.LIGHT
-                                if (WebSettingsCompat.isAlgorithmicDarkeningAllowed(wv.settings) != allowDark) {
-                                    WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, allowDark)
+                                if (WebSettingsCompat.isAlgorithmicDarkeningAllowed(wv.settings) != forceDarkWeb) {
+                                    WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, forceDarkWeb)
                                 }
                             }
                             isolatedCookieManager?.setAcceptThirdPartyCookies(wv, allow3pCookies)
 
-                            val wantUa = customUserAgent.ifBlank { if (desktopMode) DESKTOP_UA else MOBILE_UA }
-                            if (wv.settings.userAgentString != wantUa) {
+                            val defaultUa = runCatching { WebSettings.getDefaultUserAgent(wv.context) }.getOrDefault(MOBILE_UA)
+                            val wantUa = resolveEffectiveUa(defaultUa, desktopMode, customUserAgent)
+                            if (lastAppliedUa != wantUa) {
+                                lastAppliedUa = wantUa
                                 if (customUserAgent.isNotBlank()) {
                                     wv.settings.userAgentString = customUserAgent
                                 } else {
@@ -1518,6 +1598,13 @@ open class SandboxedWebActivity : FragmentActivity() {
                     )
                 }
 
+                pendingPopup?.let { popupRequest ->
+                    com.example.ui.components.WebPopupDialog(
+                        request = popupRequest,
+                        onDismiss = { pendingPopup = null }
+                    )
+                }
+
                 if (showWipeConfirm) {
                     AlertDialog(
                         onDismissRequest = { showWipeConfirm = false },
@@ -1688,9 +1775,29 @@ open class SandboxedWebActivity : FragmentActivity() {
         const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
+        fun buildCleanMobileUserAgent(defaultUa: String): String {
+            if (defaultUa.isBlank()) return MOBILE_UA
+            return defaultUa
+                .replace(Regex(";\\s*wv\\b", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s*Version/\\d+(?:\\.\\d+)*\\s*", RegexOption.IGNORE_CASE), " ")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+                .ifBlank { MOBILE_UA }
+        }
+
+        fun resolveEffectiveUa(
+            defaultUa: String,
+            desktopMode: Boolean,
+            customUserAgent: String
+        ): String {
+            if (customUserAgent.isNotBlank()) return customUserAgent
+            return if (desktopMode) DESKTOP_UA else buildCleanMobileUserAgent(defaultUa)
+        }
+
         fun applyDesktopMode(webView: WebView, enabled: Boolean) {
+            val defaultUa = runCatching { WebSettings.getDefaultUserAgent(webView.context) }.getOrDefault(MOBILE_UA)
             webView.settings.apply {
-                userAgentString = if (enabled) DESKTOP_UA else MOBILE_UA
+                userAgentString = if (enabled) DESKTOP_UA else buildCleanMobileUserAgent(defaultUa)
                 useWideViewPort = true
                 loadWithOverviewMode = true
                 builtInZoomControls = true
@@ -1699,13 +1806,20 @@ open class SandboxedWebActivity : FragmentActivity() {
             }
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
                 try {
-                    val metadata = UserAgentMetadata.Builder()
-                        .setPlatform(if (enabled) "Linux" else "Android")
-                        .setMobile(!enabled)
-                        .setArchitecture(if (enabled) "x86" else "arm")
-                        .setBitness(64)
-                        .setModel(if (enabled) "" else "Pixel")
-                        .build()
+                    val metadata = if (enabled) {
+                        UserAgentMetadata.Builder()
+                            .setPlatform("Linux")
+                            .setMobile(false)
+                            .setArchitecture("x86")
+                            .setBitness(64)
+                            .setModel("")
+                            .build()
+                    } else {
+                        UserAgentMetadata.Builder()
+                            .setPlatform("Android")
+                            .setMobile(true)
+                            .build()
+                    }
                     WebSettingsCompat.setUserAgentMetadata(webView.settings, metadata)
                 } catch (_: Exception) { }
             }

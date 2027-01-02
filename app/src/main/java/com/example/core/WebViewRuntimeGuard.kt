@@ -73,4 +73,34 @@ object WebViewRuntimeGuard {
             View.LAYER_TYPE_NONE
         }
     }
+
+    /**
+     * Builds an idempotent JS snippet that disables CSS backdrop-filter where Android WebView's
+     * compositor is prone to rendering solid/blank boxes over fixed modals and drawers.
+     */
+    fun buildBackdropCompatJs(useSoftwareLayer: Boolean): String {
+        val css = if (useSoftwareLayer) {
+            "*, *::before, *::after { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }"
+        } else {
+            "dialog, dialog::backdrop, [role=dialog], [role=alertdialog], [aria-modal=true], [class*=backdrop-blur], .app-modal, .app-drawer { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }"
+        }
+        return """
+            (function() {
+                try {
+                    var id = 'weblite-backdrop-compat';
+                    var css = '$css';
+                    var existing = document.getElementById(id);
+                    if (!existing) {
+                        var style = document.createElement('style');
+                        style.id = id;
+                        style.type = 'text/css';
+                        style.appendChild(document.createTextNode(css));
+                        (document.head || document.documentElement).appendChild(style);
+                    } else if (existing.textContent !== css) {
+                        existing.textContent = css;
+                    }
+                } catch (e) {}
+            })();
+        """.trimIndent()
+    }
 }
