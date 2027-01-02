@@ -181,6 +181,12 @@ fun BrowserMainScreen(viewModel: BrowserViewModel) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.trimMemoryEvents.collect { level ->
+            webViewPool.trimMemory(activeTabId = activeTabId, level = level)
+        }
+    }
+
     val matchingBookmark = remember(activeTab.url, bookmarks) {
         bookmarks.firstOrNull { it.url == activeTab.url }
     }

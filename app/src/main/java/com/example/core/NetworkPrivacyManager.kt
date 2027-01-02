@@ -31,7 +31,8 @@ data class DohProbeResult(
     val resolverLabel: String,
     val success: Boolean,
     val latencyMs: Long,
-    val message: String
+    val message: String,
+    val isReachabilityProbeOnly: Boolean = true
 )
 
 data class KnownVpnApp(
@@ -40,30 +41,66 @@ data class KnownVpnApp(
     val installed: Boolean
 )
 
+enum class DnsEnforcementStatus {
+    OS_PRIVATE_DNS_MATCHES_SELECTED,
+    OS_PRIVATE_DNS_OTHER,
+    OS_DEFAULT_UNVERIFIED,
+    UNKNOWN_UNAVAILABLE
+}
+
+data class PrivateDnsStatus(
+    val isActive: Boolean,
+    val hostname: String?,
+    val statusKnown: Boolean = true
+)
+
+data class VpnStatus(
+    val isSystemVpnConnected: Boolean,
+    val isAppRoutedVerified: Boolean = false,
+    val statusKnown: Boolean = true,
+    val summary: String
+)
+
+data class PrivacyDiagnosticSummary(
+    val configuredResolverLabel: String,
+    val dohEndpointReachable: Boolean?,
+    val privateDnsStatus: PrivateDnsStatus,
+    val dnsEnforcementStatus: DnsEnforcementStatus,
+    val dnsSummary: String,
+    val vpnStatus: VpnStatus
+)
+
 /**
- * Monitors real Android OS VPN connectivity via [ConnectivityManager] and provides
- * DNS-over-HTTPS verification plus safe handoff to installed VPN apps and system settings.
+ * Monitors real Android OS VPN connectivity via [ConnectivityManager] and reports
+ * DNS-over-HTTPS endpoint reachability strictly separately from OS Private DNS status
+ * and actual WebView traffic enforcement.
  */
 class NetworkPrivacyManager(private val context: Context) {
-    private val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val connectivityManager: ConnectivityManager? =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    private val _isVpnActive = MutableStateFlow(checkVpnActiveNow())
+    private val _vpnStatus = MutableStateFlow(checkVpnStatusNow())
+    val vpnStatus: StateFlow<VpnStatus> = _vpnStatus.asStateFlow()
+
+    private val _isVpnActive = MutableStateFlow(_vpnStatus.value.isSystemVpnConnected)
     val isVpnActive: StateFlow<Boolean> = _isVpnActive.asStateFlow()
 
     private var callbackRegistered = false
 
+    val isCallbackRegistered: Boolean
+        get() = callbackRegistered
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            _isVpnActive.value = checkVpnActiveNow()
+            refreshVpnStatus()
         }
 
         override fun onLost(network: Network) {
-            _isVpnActive.value = checkVpnActiveNow()
+            refreshVpnStatus()
         }
 
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            _isVpnActive.value = checkVpnActiveNow()
+            refreshVpnStatus()
         }
     }
 
@@ -76,23 +113,27 @@ class NetworkPrivacyManager(private val context: Context) {
 
     fun startMonitoring() {
         if (callbackRegistered) return
-        try {
-            val request = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .build()
-            connectivityManager.registerNetworkCallback(request, networkCallback)
-            callbackRegistered = true
-        } catch (_: Exception) {
-            // Fall back to one-shot state check
+        val cm = connectivityManager
+        if (cm != null) {
+            try {
+                val request = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .build()
+                cm.registerNetworkCallback(request, networkCallback)
+                callbackRegistered = true
+            } catch (_: Exception) {
+                // Restricted network API or callback limit; keep one-shot polling state
+                callbackRegistered = false
+            }
         }
-        _isVpnActive.value = checkVpnActiveNow()
+        refreshVpnStatus()
     }
 
     fun stopMonitoring() {
         if (!callbackRegistered) return
         try {
-            connectivityManager.unregisterNetworkCallback(networkCallback)
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {
             // Already unregistered
         }
@@ -100,41 +141,85 @@ class NetworkPrivacyManager(private val context: Context) {
     }
 
     fun refreshVpnStatus() {
-        _isVpnActive.value = checkVpnActiveNow()
+        val status = checkVpnStatusNow()
+        _vpnStatus.value = status
+        _isVpnActive.value = status.isSystemVpnConnected
     }
 
-    fun checkVpnActiveNow(): Boolean {
+    fun checkVpnActiveNow(): Boolean = checkVpnStatusNow().isSystemVpnConnected
+
+    fun checkVpnStatusNow(): VpnStatus {
+        val cm = connectivityManager ?: return VpnStatus(
+            isSystemVpnConnected = false,
+            isAppRoutedVerified = false,
+            statusKnown = false,
+            summary = "VPN status unavailable (system network service missing)"
+        )
         return try {
             @Suppress("DEPRECATION")
-            connectivityManager.allNetworks.any { network ->
-                val caps = connectivityManager.getNetworkCapabilities(network)
+            val hasVpn = cm.allNetworks.any { network ->
+                val caps = cm.getNetworkCapabilities(network)
                 caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
             }
+            if (hasVpn) {
+                VpnStatus(
+                    isSystemVpnConnected = true,
+                    isAppRoutedVerified = false,
+                    statusKnown = true,
+                    summary = "System VPN detected (per-app split-tunnel routing cannot be verified)"
+                )
+            } else {
+                VpnStatus(
+                    isSystemVpnConnected = false,
+                    isAppRoutedVerified = false,
+                    statusKnown = true,
+                    summary = "No system VPN tunnel detected"
+                )
+            }
         } catch (_: Exception) {
-            false
+            VpnStatus(
+                isSystemVpnConnected = false,
+                isAppRoutedVerified = false,
+                statusKnown = false,
+                summary = "VPN status unavailable (restricted network access)"
+            )
         }
     }
 
-    data class PrivateDnsStatus(
-        val isActive: Boolean,
-        val hostname: String?
-    )
-
     fun checkPrivateDnsStatusNow(): PrivateDnsStatus {
+        val cm = connectivityManager ?: return PrivateDnsStatus(false, null, statusKnown = false)
         return try {
-            val activeNetwork = connectivityManager.activeNetwork ?: return PrivateDnsStatus(false, null)
-            val lp = connectivityManager.getLinkProperties(activeNetwork) ?: return PrivateDnsStatus(false, null)
+            val activeNetwork = cm.activeNetwork ?: return PrivateDnsStatus(false, null, statusKnown = false)
+            val lp = cm.getLinkProperties(activeNetwork) ?: return PrivateDnsStatus(false, null, statusKnown = false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 PrivateDnsStatus(
                     isActive = lp.isPrivateDnsActive,
-                    hostname = lp.privateDnsServerName
+                    hostname = lp.privateDnsServerName,
+                    statusKnown = true
                 )
             } else {
-                PrivateDnsStatus(false, null)
+                PrivateDnsStatus(isActive = false, hostname = null, statusKnown = false)
             }
         } catch (_: Exception) {
-            PrivateDnsStatus(false, null)
+            PrivateDnsStatus(isActive = false, hostname = null, statusKnown = false)
         }
+    }
+
+    fun buildDiagnosticSummary(
+        selectedResolver: DohResolver,
+        lastProbeResult: DohProbeResult?
+    ): PrivacyDiagnosticSummary {
+        val privateDns = checkPrivateDnsStatusNow()
+        val vpn = checkVpnStatusNow()
+        val matchingProbe = lastProbeResult?.takeIf {
+            it.resolverLabel.equals(selectedResolver.label, ignoreCase = true)
+        }
+        return buildPrivacyDiagnosticSummary(
+            selectedResolver = selectedResolver,
+            dohProbeResult = matchingProbe,
+            privateDnsStatus = privateDns,
+            vpnStatus = vpn
+        )
     }
 
     suspend fun testDohResolver(resolver: DohResolver): DohProbeResult = withContext(Dispatchers.IO) {
@@ -151,14 +236,16 @@ class NetworkPrivacyManager(private val context: Context) {
                         resolverLabel = resolver.label,
                         success = true,
                         latencyMs = elapsed,
-                        message = "Reachable in ${elapsed} ms (HTTPS encrypted)"
+                        message = "Endpoint reachable in ${elapsed} ms (probe only — does not prove browser DNS enforcement)",
+                        isReachabilityProbeOnly = true
                     )
                 } else {
                     DohProbeResult(
                         resolverLabel = resolver.label,
                         success = false,
                         latencyMs = elapsed,
-                        message = "HTTP ${resp.code} from ${resolver.label}"
+                        message = "Endpoint returned HTTP ${resp.code} from ${resolver.label}",
+                        isReachabilityProbeOnly = true
                     )
                 }
             }
@@ -168,7 +255,8 @@ class NetworkPrivacyManager(private val context: Context) {
                 resolverLabel = resolver.label,
                 success = false,
                 latencyMs = elapsed,
-                message = "Could not reach ${resolver.label}: ${e.localizedMessage ?: "Network error"}"
+                message = "Endpoint unreachable (${resolver.label}): ${e.localizedMessage ?: "Network error"}",
+                isReachabilityProbeOnly = true
             )
         }
     }
@@ -224,7 +312,6 @@ class NetworkPrivacyManager(private val context: Context) {
             Intent(Settings.ACTION_WIRELESS_SETTINGS),
             Intent(Settings.ACTION_SETTINGS)
         )
-        // Android 9+ Private DNS lives inside Network & Internet / More connection settings
         return tryStartFirst(
             listOf(Intent("android.settings.WIRELESS_SETTINGS")) + candidates
         )
@@ -274,6 +361,47 @@ class NetworkPrivacyManager(private val context: Context) {
         const val DNS_DISABLED = "DISABLED"
         const val VPN_ENABLED = "ENABLED"
         const val VPN_DISABLED = "DISABLED"
+
+        fun resolveDnsEnforcementStatus(
+            selectedResolver: DohResolver,
+            privateDnsStatus: PrivateDnsStatus
+        ): DnsEnforcementStatus {
+            if (!privateDnsStatus.statusKnown) return DnsEnforcementStatus.UNKNOWN_UNAVAILABLE
+            if (!privateDnsStatus.isActive) return DnsEnforcementStatus.OS_DEFAULT_UNVERIFIED
+            val activeHost = privateDnsStatus.hostname?.trim().orEmpty()
+            return if (activeHost.equals(selectedResolver.privateDnsHostname, ignoreCase = true)) {
+                DnsEnforcementStatus.OS_PRIVATE_DNS_MATCHES_SELECTED
+            } else {
+                DnsEnforcementStatus.OS_PRIVATE_DNS_OTHER
+            }
+        }
+
+        fun buildPrivacyDiagnosticSummary(
+            selectedResolver: DohResolver,
+            dohProbeResult: DohProbeResult?,
+            privateDnsStatus: PrivateDnsStatus,
+            vpnStatus: VpnStatus
+        ): PrivacyDiagnosticSummary {
+            val enforcement = resolveDnsEnforcementStatus(selectedResolver, privateDnsStatus)
+            val dnsSummary = when (enforcement) {
+                DnsEnforcementStatus.OS_PRIVATE_DNS_MATCHES_SELECTED ->
+                    "OS Private DNS active with ${selectedResolver.privateDnsHostname}"
+                DnsEnforcementStatus.OS_PRIVATE_DNS_OTHER ->
+                    "OS Private DNS active (${privateDnsStatus.hostname ?: "automatic"}), not ${selectedResolver.label}"
+                DnsEnforcementStatus.OS_DEFAULT_UNVERIFIED ->
+                    "Using OS/network DNS (selected DoH profile is not enforced inside WebView)"
+                DnsEnforcementStatus.UNKNOWN_UNAVAILABLE ->
+                    "OS Private DNS status unavailable on this Android version or restricted network"
+            }
+            return PrivacyDiagnosticSummary(
+                configuredResolverLabel = selectedResolver.label,
+                dohEndpointReachable = dohProbeResult?.success,
+                privateDnsStatus = privateDnsStatus,
+                dnsEnforcementStatus = enforcement,
+                dnsSummary = dnsSummary,
+                vpnStatus = vpnStatus
+            )
+        }
 
         fun resolveEffectiveDns(
             perAppOverride: String?,

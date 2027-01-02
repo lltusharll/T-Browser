@@ -148,18 +148,22 @@ import androidx.webkit.WebViewFeature
 import com.example.core.AdBlocker
 import com.example.core.BiometricLockHelper
 import com.example.core.NetworkPrivacyManager
+import com.example.core.OriginPermissionStore
 import com.example.core.ProcessSlotAllocator
 import com.example.core.ReaderArticle
 import com.example.core.ReaderModeExtractor
 import com.example.core.SandboxLauncher
+import com.example.core.SecretIsolationMode
 import com.example.core.SecretSessionCleaner
 import com.example.core.SecurityGuard
 import com.example.core.SecurityLevel
 import com.example.core.ShareUtils
+import com.example.core.SitePermissionManager
 import com.example.core.SiteSecurityConfig
 import com.example.core.UrlFormatter
 import com.example.core.UserAgentPresets
 import com.example.core.UserScriptPresets
+import com.example.core.WebSitePermission
 import com.example.core.WebViewRuntimeGuard
 import com.example.data.BrowserDatabase
 import com.example.data.BrowserRepository
@@ -189,9 +193,19 @@ import kotlin.math.roundToInt
  * with an optional Immersive Full-Screen mode that hides system bars until edge-swiped.
  */
 open class SandboxedWebActivity : FragmentActivity() {
+    private data class PendingSitePermissionPrompt(
+        val origin: String,
+        val requestedPermissions: List<WebSitePermission>,
+        val unsupportedResources: List<String> = emptyList(),
+        val webPermissionRequest: PermissionRequest? = null,
+        val geoCallback: GeolocationPermissions.Callback? = null
+    )
+
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var activeWebView: WebView? = null
     private var isSecretSession: Boolean = false
+    private var secretSessionId: String = ""
+    private var activeSecretMode: SecretIsolationMode = SecretIsolationMode.SINGLE_SESSION_FALLBACK
     private var activeProfileKey: String = ""
     private var usingMultiProfile: Boolean = false
     private var shouldAutoWipeOnClose: Boolean = false
@@ -209,8 +223,11 @@ open class SandboxedWebActivity : FragmentActivity() {
             ?: SandboxedAppEntity.OVERFLOW_SLOT
         isSecretSession = intent?.getBooleanExtra(SandboxLauncher.EXTRA_SECRET_EPHEMERAL, false) == true ||
             initialSlot == SandboxedAppEntity.SECRET_SLOT
-        val secretSessionId = intent?.getStringExtra(SandboxLauncher.EXTRA_SECRET_SESSION_ID)?.takeIf { it.isNotBlank() }
+        secretSessionId = intent?.getStringExtra(SandboxLauncher.EXTRA_SECRET_SESSION_ID)?.takeIf { it.isNotBlank() }
             ?: java.util.UUID.randomUUID().toString()
+        val activeSecretCount = if (isSecretSession) {
+            SecretSessionCleaner.registerActiveSession(secretSessionId)
+        } else 0
         val dataSuffix = if (isSecretSession) {
             SecretSessionCleaner.generateSessionSuffix(secretSessionId)
         } else {
@@ -218,11 +235,24 @@ open class SandboxedWebActivity : FragmentActivity() {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
+            val effectiveSuffix = try {
                 WebView.setDataDirectorySuffix(dataSuffix)
+                dataSuffix
             } catch (_: IllegalStateException) {
-                // Already set for this process
+                // Android permits setDataDirectorySuffix only once per process; record/keep existing
+                SecretSessionCleaner.getProcessDataSuffix() ?: dataSuffix
             }
+            if (isSecretSession) {
+                SecretSessionCleaner.recordProcessDataSuffix(effectiveSuffix)
+            }
+        }
+
+        val multiProfileSupported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        if (isSecretSession) {
+            activeSecretMode = SecretSessionCleaner.resolveIsolationMode(
+                isMultiProfileSupported = multiProfileSupported,
+                activeSessionCount = activeSecretCount
+            )
         }
 
         val appId = if (isSecretSession) -1L else (intent?.getLongExtra(SandboxLauncher.EXTRA_APP_ID, -1L) ?: -1L)
@@ -237,7 +267,7 @@ open class SandboxedWebActivity : FragmentActivity() {
             ?: UrlFormatter.extractHost(targetUrl)
         val profileKeyExtra = intent?.getStringExtra(SandboxLauncher.EXTRA_PROFILE_KEY)
             ?.takeIf { it.isNotBlank() }
-            ?: if (isSecretSession) "secret_ephemeral"
+            ?: if (isSecretSession) SecretSessionCleaner.secretProfileNameForSession(secretSessionId)
             else "overflow_${originHostExtra.replace(Regex("[^a-zA-Z0-9_]"), "_")}"
         activeProfileKey = profileKeyExtra
 
@@ -395,6 +425,13 @@ open class SandboxedWebActivity : FragmentActivity() {
                 var pendingExternalUrl by remember { mutableStateOf<String?>(null) }
                 var pendingSchemeUrl by remember { mutableStateOf<String?>(null) }
                 var pendingSslWarningUrl by remember { mutableStateOf<String?>(null) }
+                var pendingPermissionPrompt by remember { mutableStateOf<PendingSitePermissionPrompt?>(null) }
+                var awaitingRuntimePermissionPrompt by remember { mutableStateOf<PendingSitePermissionPrompt?>(null) }
+                var showPermissionSettingsDialog by remember { mutableStateOf(false) }
+                var originGrantsVersion by remember { mutableIntStateOf(0) }
+                var blockedSecretConcurrent by remember {
+                    mutableStateOf(isSecretSession && activeSecretMode == SecretIsolationMode.BLOCKED_CONCURRENT_SESSION)
+                }
                 var blockedCount by remember { mutableIntStateOf(0) }
                 var profileIsolationActive by remember { mutableStateOf(false) }
                 var activeProfileName by remember { mutableStateOf<String?>(null) }
@@ -402,6 +439,79 @@ open class SandboxedWebActivity : FragmentActivity() {
                 var isolatedCookieManager by remember { mutableStateOf<CookieManager?>(null) }
                 var lastAppliedUa by remember { mutableStateOf<String?>(null) }
                 var pendingPopup by remember { mutableStateOf<com.example.ui.components.PopupWindowRequest?>(null) }
+
+                fun containerAllowedSet(): Set<WebSitePermission> = buildSet {
+                    if (SitePermissionManager.isPermissionAllowedInContainer(WebSitePermission.CAMERA, isSecretSession, allowCamera, allowMic, allowLocation)) {
+                        add(WebSitePermission.CAMERA)
+                    }
+                    if (SitePermissionManager.isPermissionAllowedInContainer(WebSitePermission.MICROPHONE, isSecretSession, allowCamera, allowMic, allowLocation)) {
+                        add(WebSitePermission.MICROPHONE)
+                    }
+                    if (SitePermissionManager.isPermissionAllowedInContainer(WebSitePermission.LOCATION, isSecretSession, allowCamera, allowMic, allowLocation)) {
+                        add(WebSitePermission.LOCATION)
+                    }
+                }
+
+                fun finalizePermissionPrompt(prompt: PendingSitePermissionPrompt) {
+                    val containerAllowed = containerAllowedSet()
+                    val androidGranted = prompt.requestedPermissions.filter { perm ->
+                        SitePermissionManager.hasAndroidPermission(this@SandboxedWebActivity, perm)
+                    }.toSet()
+                    val approvedAndGranted = prompt.requestedPermissions.filter { perm ->
+                        perm in androidGranted && perm in containerAllowed
+                    }.toSet()
+
+                    if (approvedAndGranted.isNotEmpty()) {
+                        OriginPermissionStore.shared.grant(activeProfileKey, prompt.origin, approvedAndGranted)
+                        originGrantsVersion++
+                    }
+
+                    val webReq = prompt.webPermissionRequest
+                    if (webReq != null) {
+                        val resourcesToGrant = SitePermissionManager.buildGrantableResources(
+                            requestedResources = webReq.resources,
+                            originApproved = approvedAndGranted,
+                            androidGranted = androidGranted,
+                            containerAllowed = containerAllowed
+                        )
+                        if (resourcesToGrant.isNotEmpty()) {
+                            webReq.grant(resourcesToGrant)
+                        } else {
+                            webReq.deny()
+                        }
+                    }
+
+                    val geoCb = prompt.geoCallback
+                    if (geoCb != null) {
+                        val allowGeo = WebSitePermission.LOCATION in approvedAndGranted
+                        geoCb.invoke(prompt.origin, allowGeo, false)
+                    }
+
+                    val missingAndDenied = prompt.requestedPermissions.any { it !in androidGranted }
+                    if (missingAndDenied) {
+                        val permanentlyDenied = prompt.requestedPermissions
+                            .flatMap { it.androidPermissions }
+                            .any { permName ->
+                                androidx.core.content.ContextCompat.checkSelfPermission(this@SandboxedWebActivity, permName) !=
+                                    android.content.pm.PackageManager.PERMISSION_GRANTED &&
+                                    !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(this@SandboxedWebActivity, permName)
+                            }
+                        if (permanentlyDenied) {
+                            showPermissionSettingsDialog = true
+                        }
+                    }
+                }
+
+                val runtimePermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { _ ->
+                    val prompt = awaitingRuntimePermissionPrompt
+                    awaitingRuntimePermissionPrompt = null
+                    skipNextRelock = false
+                    if (prompt != null) {
+                        finalizePermissionPrompt(prompt)
+                    }
+                }
 
                 LaunchedEffect(biometricLockEnabled) {
                     biometricLockedFlag = biometricLockEnabled
@@ -596,6 +706,49 @@ open class SandboxedWebActivity : FragmentActivity() {
                     return@MyApplicationTheme
                 }
 
+                // Fail-closed gate when WebView lacks MULTI_PROFILE and another Secret session is active
+                if (blockedSecretConcurrent) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(32.dp)
+                            .testTag("secret_concurrent_blocked_card"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(40.dp)
+                            )
+                            Text(
+                                text = "Secret session already active",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "This device's WebView version does not support isolated multi-profile Secret windows. Close the existing Secret session first so cookies are never shared.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { finish() },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("secret_concurrent_close_button")
+                            ) {
+                                Text("Close")
+                            }
+                        }
+                    }
+                    return@MyApplicationTheme
+                }
+
                 // When immersive is OFF, WindowInsets.safeDrawing handles status bar, cutout, and bottom nav bar cleanly.
                 BoxWithConstraints(
                     modifier = Modifier
@@ -674,7 +827,7 @@ open class SandboxedWebActivity : FragmentActivity() {
                                     setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                                 }
 
-                                if (!isSecretSession && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                                     try {
                                         val profile = ProfileStore.getInstance().getOrCreateProfile(profileKeyExtra)
                                         WebViewCompat.setProfile(this, profile.name)
@@ -692,7 +845,13 @@ open class SandboxedWebActivity : FragmentActivity() {
                                 }
 
                                 if (!profileIsolationActive) {
-                                    // Secret sessions already run in a dedicated :sandbox_secret OS process & data suffix
+                                    if (isSecretSession && SecretSessionCleaner.getActiveSessionCount() > 1) {
+                                        // Fail closed: never share global CookieManager with another active Secret session
+                                        runCatching { stopLoading() }
+                                        runCatching { destroy() }
+                                        blockedSecretConcurrent = true
+                                        return@apply
+                                    }
                                     val cm = CookieManager.getInstance()
                                     cm.setAcceptCookie(true)
                                     cm.setAcceptThirdPartyCookies(this, allow3pCookies)
@@ -895,18 +1054,71 @@ open class SandboxedWebActivity : FragmentActivity() {
 
                                     override fun onPermissionRequest(request: PermissionRequest?) {
                                         request ?: return
-                                        val allowed = request.resources.filter { res ->
-                                            when (res) {
-                                                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> allowCamera
-                                                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> allowMic
-                                                else -> false
-                                            }
-                                        }.toTypedArray()
-                                        if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
+                                        val mapped = SitePermissionManager.mapRequestedResources(request.resources)
+                                        val containerAllowed = containerAllowedSet()
+                                        val candidates = mapped.supported.filter { it in containerAllowed }
+                                        if (candidates.isEmpty()) {
+                                            request.deny()
+                                            return
+                                        }
+                                        val origin = SitePermissionManager.normalizeOrigin(request.origin?.toString())
+                                            .ifBlank { SitePermissionManager.normalizeOrigin(currentUrl) }
+                                        val alreadyApproved = candidates.filter { perm ->
+                                            OriginPermissionStore.shared.isGranted(activeProfileKey, origin, perm)
+                                        }.toSet()
+                                        val androidGranted = candidates.filter { perm ->
+                                            SitePermissionManager.hasAndroidPermission(this@SandboxedWebActivity, perm)
+                                        }.toSet()
+
+                                        if (candidates.all { it in alreadyApproved && it in androidGranted }) {
+                                            val resourcesToGrant = SitePermissionManager.buildGrantableResources(
+                                                requestedResources = request.resources,
+                                                originApproved = alreadyApproved,
+                                                androidGranted = androidGranted,
+                                                containerAllowed = containerAllowed
+                                            )
+                                            if (resourcesToGrant.isNotEmpty()) request.grant(resourcesToGrant) else request.deny()
+                                        } else {
+                                            pendingPermissionPrompt?.webPermissionRequest?.deny()
+                                            pendingPermissionPrompt?.geoCallback?.invoke(pendingPermissionPrompt?.origin, false, false)
+                                            pendingPermissionPrompt = PendingSitePermissionPrompt(
+                                                origin = origin,
+                                                requestedPermissions = candidates,
+                                                unsupportedResources = mapped.unsupportedResources,
+                                                webPermissionRequest = request
+                                            )
+                                        }
                                     }
 
                                     override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
-                                        callback?.invoke(origin, allowLocation, false)
+                                        callback ?: return
+                                        val normalizedOrigin = SitePermissionManager.normalizeOrigin(origin)
+                                            .ifBlank { SitePermissionManager.normalizeOrigin(currentUrl) }
+                                        if (isSecretSession || !allowLocation) {
+                                            callback.invoke(origin, false, false)
+                                            return
+                                        }
+                                        val alreadyApproved = OriginPermissionStore.shared.isGranted(
+                                            activeProfileKey,
+                                            normalizedOrigin,
+                                            WebSitePermission.LOCATION
+                                        )
+                                        val androidGranted = SitePermissionManager.hasAndroidPermission(
+                                            this@SandboxedWebActivity,
+                                            WebSitePermission.LOCATION
+                                        )
+                                        if (alreadyApproved && androidGranted) {
+                                            // Always pass retain=false so OS permission revocation takes effect immediately
+                                            callback.invoke(origin, true, false)
+                                        } else {
+                                            pendingPermissionPrompt?.webPermissionRequest?.deny()
+                                            pendingPermissionPrompt?.geoCallback?.invoke(pendingPermissionPrompt?.origin, false, false)
+                                            pendingPermissionPrompt = PendingSitePermissionPrompt(
+                                                origin = normalizedOrigin,
+                                                requestedPermissions = listOf(WebSitePermission.LOCATION),
+                                                geoCallback = callback
+                                            )
+                                        }
                                     }
 
                                     override fun onShowFileChooser(
@@ -1452,6 +1664,55 @@ open class SandboxedWebActivity : FragmentActivity() {
                                     SandboxSwitchRow(Icons.Default.LocationOn, "Location", allowLocation) {
                                         allowLocation = it; persistUpdate { a -> a.copy(allowLocation = it) }
                                     }
+                                    val grantedByOrigin = remember(activeProfileKey, originGrantsVersion) {
+                                        OriginPermissionStore.shared.getGrantedForContainer(activeProfileKey)
+                                    }
+                                    if (grantedByOrigin.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Granted website permissions",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = {
+                                                    OriginPermissionStore.shared.revokeAllForContainer(activeProfileKey)
+                                                    originGrantsVersion++
+                                                },
+                                                modifier = Modifier.testTag("revoke_all_origin_permissions")
+                                            ) {
+                                                Text("Revoke all")
+                                            }
+                                        }
+                                        grantedByOrigin.forEach { (origin, perms) ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(origin, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                                    Text(
+                                                        text = perms.joinToString(", ") { it.label },
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        OriginPermissionStore.shared.revoke(activeProfileKey, origin)
+                                                        originGrantsVersion++
+                                                    }
+                                                ) {
+                                                    Text("Revoke")
+                                                }
+                                            }
+                                        }
+                                    }
                                     SandboxSwitchRow(Icons.Default.Screenshot, "Block screenshots (FLAG_SECURE)", blockScreenshots) { enabled ->
                                         blockScreenshots = enabled
                                         if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -1626,6 +1887,85 @@ open class SandboxedWebActivity : FragmentActivity() {
                     )
                 }
 
+                pendingPermissionPrompt?.let { prompt ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            pendingPermissionPrompt = null
+                            prompt.webPermissionRequest?.deny()
+                            prompt.geoCallback?.invoke(prompt.origin, false, false)
+                        },
+                        icon = { Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        title = { Text("Allow site access?") },
+                        text = {
+                            val labels = prompt.requestedPermissions.joinToString(", ") { it.label }
+                            val extra = if (prompt.unsupportedResources.isNotEmpty()) {
+                                "\n\nUnsupported requests will remain blocked."
+                            } else ""
+                            Text(
+                                text = "${prompt.origin.ifBlank { "This website" }} is requesting:\n$labels\n\nGrants are scoped to this site and container only.$extra",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    pendingPermissionPrompt = null
+                                    val missingAndroid = prompt.requestedPermissions.filter { perm ->
+                                        !SitePermissionManager.hasAndroidPermission(this@SandboxedWebActivity, perm)
+                                    }
+                                    if (missingAndroid.isNotEmpty()) {
+                                        awaitingRuntimePermissionPrompt = prompt
+                                        skipNextRelock = true
+                                        runtimePermissionLauncher.launch(
+                                            SitePermissionManager.requiredAndroidPermissions(missingAndroid)
+                                        )
+                                    } else {
+                                        finalizePermissionPrompt(prompt)
+                                    }
+                                },
+                                modifier = Modifier.testTag("site_permission_allow_button")
+                            ) { Text("Allow") }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    pendingPermissionPrompt = null
+                                    prompt.webPermissionRequest?.deny()
+                                    prompt.geoCallback?.invoke(prompt.origin, false, false)
+                                },
+                                modifier = Modifier.testTag("site_permission_deny_button")
+                            ) { Text("Deny") }
+                        }
+                    )
+                }
+
+                if (showPermissionSettingsDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showPermissionSettingsDialog = false },
+                        icon = { Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
+                        title = { Text("Permission blocked in Android") },
+                        text = {
+                            Text(
+                                "To let this site use the requested hardware, enable the permission in Android App Settings.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                showPermissionSettingsDialog = false
+                                skipNextRelock = true
+                                val intent = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", packageName, null)
+                                }
+                                runCatching { startActivity(intent) }
+                            }) { Text("App Settings") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showPermissionSettingsDialog = false }) { Text("Not now") }
+                        }
+                    )
+                }
+
                 pendingExternalUrl?.let { externalUrl ->
                     AlertDialog(
                         onDismissRequest = { pendingExternalUrl = null },
@@ -1724,6 +2064,7 @@ open class SandboxedWebActivity : FragmentActivity() {
 
     private fun wipeStorageNow(wv: WebView?, deleteProfile: Boolean) {
         try {
+            OriginPermissionStore.shared.revokeAllForContainer(activeProfileKey)
             if (usingMultiProfile && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
                 val store = ProfileStore.getInstance()
                 store.getProfile(activeProfileKey)?.let { profile ->
@@ -1733,13 +2074,19 @@ open class SandboxedWebActivity : FragmentActivity() {
                 }
                 if (deleteProfile) runCatching { store.deleteProfile(activeProfileKey) }
             } else {
-                CookieManager.getInstance().removeSessionCookies(null)
-                CookieManager.getInstance().removeAllCookies(null)
-                CookieManager.getInstance().flush()
-                WebStorage.getInstance().deleteAllData()
+                // Only wipe shared process storage when no other Secret session depends on it
+                val canWipeProcessStorage = !isSecretSession || SecretSessionCleaner.getActiveSessionCount() <= 1
+                if (canWipeProcessStorage) {
+                    CookieManager.getInstance().removeSessionCookies(null)
+                    CookieManager.getInstance().removeAllCookies(null)
+                    CookieManager.getInstance().flush()
+                    WebStorage.getInstance().deleteAllData()
+                }
             }
             wv?.clearSslPreferences()
-            wv?.clearCache(true)
+            if (!isSecretSession || SecretSessionCleaner.getActiveSessionCount() <= 1) {
+                wv?.clearCache(true)
+            }
             wv?.clearHistory()
             wv?.clearFormData()
         } catch (_: Exception) { }
@@ -1761,13 +2108,22 @@ open class SandboxedWebActivity : FragmentActivity() {
 
     override fun onDestroy() {
         val wv = activeWebView
-        if (isSecretSession || (shouldAutoWipeOnClose && !isChangingConfigurations)) {
+        if (!isChangingConfigurations && (isSecretSession || shouldAutoWipeOnClose)) {
             wipeStorageNow(wv, deleteProfile = isSecretSession)
         }
         (wv?.parent as? ViewGroup)?.removeView(wv)
         runCatching { wv?.stopLoading() }
         runCatching { wv?.destroy() }
         activeWebView = null
+        if (isSecretSession && !isChangingConfigurations) {
+            val remaining = SecretSessionCleaner.unregisterActiveSession(secretSessionId)
+            if (remaining == 0) {
+                SecretSessionCleaner.cleanupAbandonedSecretDirectories(
+                    applicationContext,
+                    keepSuffixes = emptySet()
+                )
+            }
+        }
         super.onDestroy()
     }
 

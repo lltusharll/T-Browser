@@ -150,8 +150,8 @@ object SandboxLauncher {
     ): Intent {
         val safeUrl = if (SecurityGuard.isSafeHttpUrl(url)) url else "https://duckduckgo.com"
         val host = UrlFormatter.extractHost(safeUrl)
-        val ephemeralKey = "secret_ephemeral"
         val sessionId = java.util.UUID.randomUUID().toString()
+        val ephemeralKey = SecretSessionCleaner.secretProfileNameForSession(sessionId)
         return Intent(context, SandboxSecretActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse(safeUrl)

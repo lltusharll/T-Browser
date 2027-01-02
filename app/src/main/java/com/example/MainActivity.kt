@@ -57,6 +57,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::viewModel.isInitialized) {
+            viewModel.onTrimMemory(level)
+        }
+    }
+
     private fun consumeIncomingUrl(intent: Intent?): Boolean {
         intent ?: return false
         val sharedText = if (intent.action == Intent.ACTION_SEND && intent.type == "text/plain") {

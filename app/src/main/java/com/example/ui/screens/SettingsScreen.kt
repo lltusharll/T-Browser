@@ -158,9 +158,9 @@ fun SettingsScreen(
                         GroupTitle(
                             title = "Privacy & network",
                             subtitle = when {
-                                !vpnEnabled -> "vpn off · ${if (dnsEnabled) "dns on" else "dns off"}"
-                                isVpnActive -> "os vpn active"
-                                else -> "no vpn tunnel"
+                                !vpnEnabled -> "vpn off · ${if (dnsEnabled) "dns diagnostics on" else "dns off"}"
+                                isVpnActive -> "system vpn detected (per-app unverified)"
+                                else -> "no system vpn tunnel"
                             }
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -212,7 +212,7 @@ fun SettingsScreen(
                                 title = "VPN integration",
                                 subtitle = when {
                                     !vpnEnabled -> "Disabled — VPN status monitoring & app prompts off"
-                                    isVpnActive -> "OS VPN tunnel connected"
+                                    isVpnActive -> "System VPN detected (per-app routing unverified)"
                                     else -> "Ready — launch external VPN or check status"
                                 },
                                 checked = vpnEnabled,
@@ -233,7 +233,7 @@ fun SettingsScreen(
                                 }
                                 Text(
                                     text = if (vpnEnabled) {
-                                        if (isVpnActive) "VPN tunnel connected" else "External VPN handoff"
+                                        if (isVpnActive) "System tunnel active; split-tunnel routing cannot be verified" else "External VPN handoff"
                                     } else {
                                         "Manage OS VPN in Android Settings"
                                     },
@@ -295,15 +295,20 @@ fun SettingsScreen(
                                     tagKeys = NetworkPrivacyManager.resolvers.map { it.id },
                                     onSelect = { idx -> onSelectDohResolver(NetworkPrivacyManager.resolvers[idx]) }
                                 )
-                                val dnsStatus = remember(context) { NetworkPrivacyManager(context).checkPrivateDnsStatusNow() }
+                                val diagnostic = remember(context, selectedResolver, dohProbeResult) {
+                                    NetworkPrivacyManager(context).buildDiagnosticSummary(selectedResolver, dohProbeResult)
+                                }
                                 Text(
-                                    text = if (dnsStatus.isActive) {
-                                        "✓ OS Private DNS active${if (!dnsStatus.hostname.isNullOrBlank()) " (${dnsStatus.hostname})" else ""}"
-                                    } else {
-                                        "Note: WebView routes through OS network/Private DNS. Set OS Private DNS in Android settings for system-wide DoH enforcement."
-                                    },
+                                    text = "Configured resolver: ${diagnostic.configuredResolverLabel}\n" +
+                                        "Browser DNS: ${diagnostic.dnsSummary}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = if (dnsStatus.isActive) ShieldGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (
+                                        diagnostic.dnsEnforcementStatus == com.example.core.DnsEnforcementStatus.OS_PRIVATE_DNS_MATCHES_SELECTED
+                                    ) {
+                                        ShieldGreen
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                                 Row(
                                     modifier = Modifier
@@ -329,7 +334,7 @@ fun SettingsScreen(
                                 }
                                 dohProbeResult?.let { res ->
                                     Text(
-                                        text = "${if (res.success) "✓" else "✕"} ${res.message} (Probe reachability only)",
+                                        text = "${if (res.success) "✓" else "✕"} ${res.message}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                         color = if (res.success) ShieldGreen else MaterialTheme.colorScheme.error
                                     )

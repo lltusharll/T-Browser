@@ -5,17 +5,86 @@ import android.content.Context
 import java.io.File
 import java.util.UUID
 
+enum class SecretIsolationMode {
+    /** Per-session ProfileStore profile inside the dedicated :sandbox_secret process. */
+    PER_SESSION_PROFILE,
+
+    /** Single active fallback session when MULTI_PROFILE is unavailable. */
+    SINGLE_SESSION_FALLBACK,
+
+    /** Fail-closed: another Secret session is active and MULTI_PROFILE is unsupported. */
+    BLOCKED_CONCURRENT_SESSION
+}
+
 /**
- * Manages unique per-session WebView data suffixes and abandoned-directory cleanup
- * for zero-persistence Secret sessions (:sandbox_secret), without ever touching regular
- * sandbox slots (:sandbox_slot_0..9) or :sandbox_overflow.
+ * Manages per-session Secret isolation ownership, reference-counted active session tracking,
+ * unique ProfileStore profile keys, and abandoned-directory cleanup for :sandbox_secret,
+ * without ever touching regular sandbox slots (:sandbox_slot_0..9) or :sandbox_overflow.
+ *
+ * Platform note: Android allows WebView.setDataDirectorySuffix() only once per OS process.
+ * Simultaneous Secret sessions in :sandbox_secret therefore isolate cookies/storage via
+ * unique per-session WebViewCompat ProfileStore profiles when MULTI_PROFILE is supported,
+ * and fail closed against concurrent launches when it is not.
  */
 object SecretSessionCleaner {
     private const val SECRET_SUFFIX_PREFIX = "sandbox_secret"
+    private const val SECRET_PROFILE_PREFIX = "secret_ephemeral"
+
+    private val lock = Any()
+    private val activeSessionIds = LinkedHashSet<String>()
+    private var activeProcessSuffix: String? = null
 
     fun generateSessionSuffix(
         sessionId: String = UUID.randomUUID().toString()
-    ): String = "${SECRET_SUFFIX_PREFIX}_$sessionId"
+    ): String {
+        val safeId = sessionId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return "${SECRET_SUFFIX_PREFIX}_$safeId"
+    }
+
+    fun secretProfileNameForSession(sessionId: String): String {
+        val safeId = sessionId.replace(Regex("[^a-zA-Z0-9_]"), "_")
+            .ifBlank { UUID.randomUUID().toString().replace("-", "_") }
+        return "${SECRET_PROFILE_PREFIX}_$safeId"
+    }
+
+    fun registerActiveSession(sessionId: String): Int = synchronized(lock) {
+        activeSessionIds.add(sessionId)
+        activeSessionIds.size
+    }
+
+    fun unregisterActiveSession(sessionId: String): Int = synchronized(lock) {
+        activeSessionIds.remove(sessionId)
+        activeSessionIds.size
+    }
+
+    fun getActiveSessionCount(): Int = synchronized(lock) { activeSessionIds.size }
+
+    fun getActiveSessionIds(): Set<String> = synchronized(lock) { activeSessionIds.toSet() }
+
+    fun recordProcessDataSuffix(suffix: String): String = synchronized(lock) {
+        if (activeProcessSuffix == null) {
+            activeProcessSuffix = suffix
+        }
+        activeProcessSuffix!!
+    }
+
+    fun getProcessDataSuffix(): String? = synchronized(lock) { activeProcessSuffix }
+
+    fun resolveIsolationMode(
+        isMultiProfileSupported: Boolean,
+        activeSessionCount: Int
+    ): SecretIsolationMode {
+        return when {
+            isMultiProfileSupported -> SecretIsolationMode.PER_SESSION_PROFILE
+            activeSessionCount <= 1 -> SecretIsolationMode.SINGLE_SESSION_FALLBACK
+            else -> SecretIsolationMode.BLOCKED_CONCURRENT_SESSION
+        }
+    }
+
+    fun clearStateForTest() = synchronized(lock) {
+        activeSessionIds.clear()
+        activeProcessSuffix = null
+    }
 
     /**
      * Strictly matches only Secret WebView data/cache directories.
@@ -43,7 +112,7 @@ object SecretSessionCleaner {
 
     /**
      * Deletes leftover Secret WebView directories if :sandbox_secret is no longer alive.
-     * Safe to invoke asynchronously on main browser startup.
+     * Safe to invoke asynchronously on main browser startup after force-stop or process death.
      */
     fun sweepIfSecretProcessDead(context: Context): Int {
         if (isSecretProcessRunning(context)) return 0

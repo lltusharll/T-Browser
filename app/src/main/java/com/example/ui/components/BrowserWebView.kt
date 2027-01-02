@@ -1,11 +1,14 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.os.Bundle
+import android.os.Parcel
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -75,13 +78,23 @@ import java.io.ByteArrayInputStream
  */
 class WebViewPool(
     private val maxPoolSize: Int = 5,
+    private val maxSavedStates: Int = 10,
+    private val maxBundleBytes: Int = 512 * 1024,
     private val incognitoAdapter: IncognitoProfileAdapter = AndroidWebKitIncognitoAdapter
 ) {
     private val views = LinkedHashMap<String, WebView>(16, 0.75f, true)
+    private val savedStates = LinkedHashMap<String, Bundle>(16, 0.75f, true)
+    private val savedScrollPositions = HashMap<String, Pair<Int, Int>>()
     private val incognitoProfiles = HashMap<String, String>()
     private val lastCommandVersions = HashMap<String, Int>()
 
     fun get(tabId: String): WebView? = views[tabId]
+
+    fun getPoolSize(): Int = views.size
+
+    fun getSavedStateCount(): Int = savedStates.size
+
+    fun hasSavedState(tabId: String): Boolean = savedStates.containsKey(tabId)
 
     fun getOrCreate(tabId: String, creator: () -> WebView): WebView {
         val existing = views[tabId]
@@ -93,24 +106,122 @@ class WebViewPool(
             return existing
         }
 
-        // Evict LRU tab if pool is full
+        // Evict LRU tab if pool is full, saving navigation state for normal tabs only
         if (views.size >= maxPoolSize) {
             val oldestEntry = views.entries.iterator().takeIf { it.hasNext() }?.next()
             if (oldestEntry != null) {
-                val evictedId = oldestEntry.key
-                val evictedView = oldestEntry.value
-                views.remove(evictedId)
-                (evictedView.parent as? ViewGroup)?.removeView(evictedView)
-                runCatching { evictedView.stopLoading() }
-                runCatching { evictedView.destroy() }
-                wipeAndDeleteIncognitoProfile(evictedId)
-                lastCommandVersions.remove(evictedId)
+                evictTabInternal(oldestEntry.key, oldestEntry.value, saveState = true)
             }
         }
 
         val created = creator()
         views[tabId] = created
         return created
+    }
+
+    /**
+     * Releases inactive WebViews under Android memory pressure while preserving the active tab.
+     * Saves navigation history and scroll position for non-incognito evicted tabs within bounds.
+     */
+    fun trimMemory(activeTabId: String?, level: Int) {
+        @Suppress("DEPRECATION")
+        val keepInactiveCount = when (level) {
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+            ComponentCallbacks2.TRIM_MEMORY_MODERATE,
+            ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> 0
+            ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE,
+            ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
+            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> 1
+            else -> return
+        }
+
+        trimInactiveViews(activeTabId, keepInactiveCount)
+
+        @Suppress("DEPRECATION")
+        if (level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+            while (savedStates.size > 3) {
+                val oldestKey = savedStates.entries.iterator().takeIf { it.hasNext() }?.next()?.key ?: break
+                savedStates.remove(oldestKey)
+                savedScrollPositions.remove(oldestKey)
+            }
+        }
+    }
+
+    internal fun trimInactiveViews(activeTabId: String?, keepInactiveCount: Int) {
+        val inactiveKeys = views.keys.filter { it != activeTabId }
+        val toEvictCount = (inactiveKeys.size - keepInactiveCount.coerceAtLeast(0)).coerceAtLeast(0)
+        // views is access-ordered LinkedHashMap, so earliest keys are least recently used
+        for (i in 0 until toEvictCount) {
+            val key = inactiveKeys[i]
+            val view = views[key] ?: continue
+            evictTabInternal(key, view, saveState = true)
+        }
+    }
+
+    fun restoreStateIfAvailable(tabId: String, webView: WebView): Boolean {
+        if (incognitoProfiles.containsKey(tabId)) {
+            savedStates.remove(tabId)
+            savedScrollPositions.remove(tabId)
+            return false
+        }
+        val bundle = savedStates.remove(tabId) ?: return false
+        return runCatching {
+            webView.restoreState(bundle) != null
+        }.getOrDefault(false)
+    }
+
+    fun consumeSavedScroll(tabId: String): Pair<Int, Int>? = savedScrollPositions.remove(tabId)
+
+    internal fun saveWebViewState(tabId: String, webView: WebView): Boolean {
+        // Never retain saved state bundles across incognito profile destruction/recreation
+        if (incognitoProfiles.containsKey(tabId)) {
+            savedStates.remove(tabId)
+            savedScrollPositions.remove(tabId)
+            return false
+        }
+        return runCatching {
+            val bundle = Bundle()
+            val saved = webView.saveState(bundle)
+            if (saved == null || bundle.isEmpty) return@runCatching false
+            val byteSize = estimateBundleBytes(bundle)
+            if (byteSize <= 0 || byteSize > maxBundleBytes) return@runCatching false
+            savedStates[tabId] = bundle
+            savedScrollPositions[tabId] = webView.scrollX to webView.scrollY
+            while (savedStates.size > maxSavedStates) {
+                val oldestKey = savedStates.entries.iterator().takeIf { it.hasNext() }?.next()?.key ?: break
+                savedStates.remove(oldestKey)
+                savedScrollPositions.remove(oldestKey)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun estimateBundleBytes(bundle: Bundle): Int {
+        val parcel = Parcel.obtain()
+        return try {
+            parcel.writeBundle(bundle)
+            parcel.dataSize()
+        } catch (_: Exception) {
+            -1
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    private fun evictTabInternal(tabId: String, view: WebView, saveState: Boolean) {
+        if (saveState) {
+            saveWebViewState(tabId, view)
+        } else {
+            savedStates.remove(tabId)
+            savedScrollPositions.remove(tabId)
+        }
+        views.remove(tabId)
+        (view.parent as? ViewGroup)?.removeView(view)
+        runCatching { view.stopLoading() }
+        runCatching { view.destroy() }
+        wipeAndDeleteIncognitoProfile(tabId)
+        lastCommandVersions.remove(tabId)
     }
 
     fun setActiveTab(activeTabId: String) {
@@ -125,6 +236,9 @@ class WebViewPool(
 
     fun registerIncognitoProfile(tabId: String, profileName: String) {
         incognitoProfiles[tabId] = profileName
+        // Ensure no stale saved state remains for an incognito tab
+        savedStates.remove(tabId)
+        savedScrollPositions.remove(tabId)
     }
 
     fun getIncognitoProfile(tabId: String): String? = incognitoProfiles[tabId]
@@ -145,6 +259,8 @@ class WebViewPool(
             runCatching { target.stopLoading() }
             runCatching { target.destroy() }
         }
+        savedStates.remove(tabId)
+        savedScrollPositions.remove(tabId)
         wipeAndDeleteIncognitoProfile(tabId)
         lastCommandVersions.remove(tabId)
     }
@@ -158,9 +274,15 @@ class WebViewPool(
                 runCatching { entry.value.stopLoading() }
                 runCatching { entry.value.destroy() }
                 wipeAndDeleteIncognitoProfile(entry.key)
+                savedStates.remove(entry.key)
+                savedScrollPositions.remove(entry.key)
                 lastCommandVersions.remove(entry.key)
                 iterator.remove()
             }
+        }
+        savedStates.keys.filter { it !in openTabIds }.forEach {
+            savedStates.remove(it)
+            savedScrollPositions.remove(it)
         }
     }
 
@@ -172,6 +294,8 @@ class WebViewPool(
             wipeAndDeleteIncognitoProfile(tabId)
         }
         views.clear()
+        savedStates.clear()
+        savedScrollPositions.clear()
         incognitoProfiles.clear()
         lastCommandVersions.clear()
     }
@@ -616,6 +740,9 @@ private fun createBrowserWebView(
                     view.evaluateJavascript(PAGE_COLOR_PROBE_JS) { raw ->
                         onPageColor(tabId, parsePageTintColor(raw))
                     }
+                    pool.consumeSavedScroll(tabId)?.let { (sx, sy) ->
+                        view.post { runCatching { view.scrollTo(sx, sy) } }
+                    }
                     view.post { view.requestLayout() }
                 }
                 if (url != null) {
@@ -711,7 +838,8 @@ private fun createBrowserWebView(
             }
         }
 
-        if (SecurityGuard.isSafeHttpUrl(initialUrl)) {
+        val restoredHistory = if (!isIncognito) pool.restoreStateIfAvailable(tabId, this) else false
+        if (!restoredHistory && SecurityGuard.isSafeHttpUrl(initialUrl)) {
             val safeTarget = if (isHttpsOnly()) SecurityGuard.upgradeToHttps(initialUrl) else initialUrl
             loadUrl(safeTarget)
         }

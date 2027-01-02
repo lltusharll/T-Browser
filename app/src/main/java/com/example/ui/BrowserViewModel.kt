@@ -134,9 +134,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
 
+    private val _trimMemoryEvents = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val trimMemoryEvents: SharedFlow<Int> = _trimMemoryEvents.asSharedFlow()
+
     private val repository: BrowserRepository
     val networkPrivacyManager: NetworkPrivacyManager = NetworkPrivacyManager(application)
     val isVpnActive: StateFlow<Boolean> = networkPrivacyManager.isVpnActive
+
+    fun onTrimMemory(level: Int) {
+        _trimMemoryEvents.tryEmit(level)
+    }
 
     val bookmarks: Flow<List<BookmarkEntity>>
     val history: Flow<List<HistoryEntity>>
